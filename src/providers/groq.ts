@@ -1,5 +1,5 @@
 // STT：Groq Whisper Large v3 Turbo。
-import { classifyStatus, ProviderError, type Stt } from "./types";
+import { classifyStatus, ProviderError, TIMEOUTS, type Stt } from "./types";
 
 export function groqStt(apiKey: string, fetcher: typeof fetch = fetch): Stt {
   return async (wav, lang) => {
@@ -15,6 +15,7 @@ export function groqStt(apiKey: string, fetcher: typeof fetch = fetch): Stt {
         method: "POST",
         headers: { authorization: `Bearer ${apiKey}` },
         body: form,
+        signal: AbortSignal.timeout(TIMEOUTS.stt),
       });
     } catch (e) {
       throw new ProviderError("groq", "unavailable", String(e));
@@ -27,7 +28,10 @@ export function groqStt(apiKey: string, fetcher: typeof fetch = fetch): Stt {
 
 /** BYOK 驗證：列出模型（不產生費用）。 */
 export async function verifyGroqKey(apiKey: string, fetcher: typeof fetch = fetch): Promise<boolean> {
-  const r = await fetcher("https://api.groq.com/openai/v1/models", { headers: { authorization: `Bearer ${apiKey}` } });
+  const r = await fetcher("https://api.groq.com/openai/v1/models", {
+    headers: { authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(TIMEOUTS.verify),
+  });
   if (r.status === 401 || r.status === 403) return false;
   if (!r.ok) throw new Error(`groq ${r.status}`);
   return true;

@@ -1,4 +1,6 @@
 // 位元組工具：hex / base64 / 串接 / 常數時間比較。
+// base64 使用 node:buffer（wrangler nodejs_compat），比 atob 逐字元轉換省 CPU（TTS 音訊可達數百 KB）。
+import { Buffer } from "node:buffer";
 
 export const te = new TextEncoder();
 export const td = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
@@ -18,16 +20,15 @@ export function bytesToHex(b: Uint8Array): string {
 }
 
 export function bytesToBase64(b: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]!);
-  return btoa(bin);
+  return Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString("base64");
 }
 
+const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+/** 嚴格解碼：非法字元或長度錯誤時拋例外（與 atob 行為一致；Buffer 本身會靜默略過非法字元）。 */
 export function base64ToBytes(s: string): Uint8Array {
-  const bin = atob(s);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
+  if (s.length % 4 !== 0 || !B64_RE.test(s)) throw new Error("invalid base64");
+  const b = Buffer.from(s, "base64");
+  return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
 }
 
 export function concat(...parts: Uint8Array[]): Uint8Array {

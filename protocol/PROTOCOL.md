@@ -49,6 +49,10 @@ Body：`{"activation_code": "...", "mac_hash": "<64 hex>"}`，上限 **1,024 byt
 | 啟用碼已被其他裝置兌換（含併發兌換的後到者） | `409 CODE_USED` |
 | 啟用碼不存在 | `404 CODE_NOT_FOUND` |
 
+### 1.2 `/v1/report`
+
+同一輪（`device_id`、`ts`、`sig`）重送只保留一筆，回 `{"report_id": "<既有>", "duplicate": true}`。每裝置每 60 秒 ≤ 5 次（`429 RATE_LIMITED`）。
+
 ---
 
 ## 2. `/v1/chat/turn` 請求封裝（Content-Type: `application/x-doudou-turn`）
@@ -72,7 +76,7 @@ offset size  欄位
 | :--- | :--- | :--- |
 | `X-Session-Mode` | `normal` / `english` / `story` | 本輪模式，裝置取自上一輪 META 的 `mode`（首輪或逾時後送 `normal`）。缺少或非法值 → 伺服器視為 `normal`（不回 400）。 |
 | `X-Fw-Version` | `X.Y.Z` | 韌體版本；`/v1/device/status` 據此更新裝置紀錄，其他端點忽略。 |
-| `X-BYOK-Groq-Key`、`X-BYOK-Anthropic-Key`、`X-BYOK-Azure-Key`、`X-BYOK-Azure-Region` | 字串 | 完全 BYOK（SA/SD §5.3）：四者全有才啟用；只有部分或區域格式不符 `^[a-z0-9]{3,32}$` → `400 BYOK_INCOMPLETE`，絕不以營運方金鑰補位。doudou-relay 只支援完全 BYOK：四者全缺同樣回 `400 BYOK_INCOMPLETE`（`/v1/chat/turn` 與 `/v1/byok/verify` 一致）。 |
+| `X-BYOK-Groq-Key`、`X-BYOK-Anthropic-Key`、`X-BYOK-Azure-Key`、`X-BYOK-Azure-Region` | 字串 | 完全 BYOK（SA/SD §5.3）：四者全有才啟用；只有部分或區域格式不符 `^[a-z0-9]{3,32}$` → `400 BYOK_INCOMPLETE`，絕不以營運方金鑰補位。四者全缺：官方雲端 `/v1/chat/turn` 走點數模式；doudou-relay（只支援完全 BYOK）與兩邊的 `/v1/byok/verify` 回 `400 BYOK_REQUIRED`。 |
 
 以上標頭**不列入**簽章 canonical（§1），由 TLS 保護。
 
@@ -117,6 +121,14 @@ offset size  欄位
 
 > HTTP 層錯誤（簽章錯、格式錯）直接回非 200 狀態碼與 JSON，**不使用** TLV。
 > TLV ERROR 僅用於已回 200 後的串流中錯誤。
+> 兩者代碼空間分開，裝置須依「HTTP 狀態碼是否為 200」決定解析 JSON `{"error"}` 或 TLV：
+
+| 層 | 回應形式 | 代碼 |
+|---|---|---|
+| HTTP（非 200） | `{"error": "<CODE>"}` | 400 `BAD_*`／`BYOK_REQUIRED`／`BYOK_INCOMPLETE`；401 `BAD_AUTH_HEADERS`／`CLOCK_SKEW`／`UNKNOWN_DEVICE`／`BAD_SIGNATURE`／`REPLAY`；404 `NOT_FOUND`／`CODE_NOT_FOUND`；409 `CODE_USED`／`MAC_ALREADY_REGISTERED`；410 `REPORT_EXPIRED`；413 `TOO_LARGE`；429 `RATE_LIMITED`；500 `INTERNAL`；503 `NOT_COMPLIANT`／`PROVIDERS_NOT_CONFIGURED` |
+| TLV `0x04 ERROR`（HTTP 200） | `{"code", "provider"?}` | 見上方「錯誤代碼」列表 |
+
+- `BYOK_KEY_INVALID`／`BYOK_QUOTA_EXCEEDED` 可能在 META 之後出現（例：Azure TTS 金鑰失效），裝置須在任一時點處理 ERROR。
 
 ### META JSON
 
@@ -197,6 +209,8 @@ Worker 轉發**第 2 句起**的 TTS MP3 時：
 
 串流實作最多緩衝開頭 64 KB；ID3 宣告大小超過時以計數方式丟棄剩餘 tag，不無限緩衝。
 
+frame header 的 protection bit（byte 1 最低位元）為 0 時，header 後有 2 bytes CRC，`Xing`/`Info` 標記位置隨之後移 2 bytes。
+
 Layer III frame 長度：MPEG-1 `144 × bitrate / samplerate + padding`；MPEG-2/2.5 `72 × bitrate / samplerate + padding`。
 
 ---
@@ -204,7 +218,7 @@ Layer III frame 長度：MPEG-1 `144 × bitrate / samplerate + padding`；MPEG-2
 ## 7. 斷句規則（伺服器端，餵 TTS 用）
 
 - 中文 `。！？`：立即斷句；其後緊接的連續終止符（`。！？!?`）與閉合引號（`」』）"'`）併入同一句。
-- 英文 `. ! ?`：須後接空白或字串結尾，且 `.` 不屬於小數（前後皆數字）、
+- 英文 `. ! ?`：須後接空白、字串結尾或中日韓文字／全形標點（`Hello!你好` → `Hello!`／`你好`），且 `.` 不屬於小數（前後皆數字）、
   也不屬於縮寫（`Mr. Mrs. Ms. Dr. St. Jr. Sr. vs. etc. e.g. i.e. U.S. U.K. a.m. p.m.`）。
 - 換行 `\n` 視為斷句。
 - 每句前後 trim；不含任何字母或數字（Unicode `\p{L}` / `\p{N}`）的片段捨棄。

@@ -17,6 +17,19 @@ OPENAI_ZDR_APPROVED = "false"
 [ai]
 binding = "AI"
 
+# 速率限制（Workers Rate Limiting binding；namespace_id 為帳號內唯一整數，與其他 Worker 不可重複）
+# 每裝置每 60 秒 ≤ 6 輪對話
+[[ratelimits]]
+name = "RL_TURN"
+namespace_id = "2001"
+simple = { limit = 6, period = 60 }
+
+# BYOK 驗證（每次呼叫三家供應商）：每裝置每 60 秒 ≤ 3 次
+[[ratelimits]]
+name = "RL_VERIFY"
+namespace_id = "2002"
+simple = { limit = 3, period = 60 }
+
 # Secrets（npx wrangler secret put <NAME>）：
 #   DEVICES       {"<device_id>":"<device_secret 64 hex>"}
 #   TURN_SIG_KEY  64 hex（npm run gen-secret）

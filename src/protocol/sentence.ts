@@ -10,6 +10,9 @@ function isSpace(c: string | undefined): boolean {
   return c === undefined || /\s/.test(c);
 }
 
+/** 中日韓文字與全形標點：英文句尾後直接接這些字也算斷句（"Hello!你好" → "Hello!" / "你好"）。 */
+const CJK_START = /[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+
 /** 判斷 text[i] 是否為句尾；回傳句子結束（不含）位置，否則 -1。 */
 function boundaryAt(chars: string[], i: number): number {
   const c = chars[i]!;
@@ -22,7 +25,7 @@ function boundaryAt(chars: string[], i: number): number {
   if (EN_TERM.has(c)) {
     let j = i + 1;
     while (j < chars.length && TRAIL.has(chars[j]!)) j++;
-    if (!isSpace(chars[j])) return -1;
+    if (!isSpace(chars[j]) && !CJK_START.test(chars[j]!)) return -1;
     if (c === ".") {
       const prev = chars[i - 1];
       if (prev && /[0-9]/.test(prev) && /[0-9]/.test(chars[i + 1] ?? "")) return -1;

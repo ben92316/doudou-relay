@@ -48,6 +48,14 @@ const LG: Record<string, SafetyCategory> = {
   S7: "pii", S8: "profanity", S9: "violence", S10: "profanity", S11: "selfharm", S12: "adult", S13: "profanity", S14: "violence",
 };
 
+/** 多個代碼時取最嚴重者：S4（兒少性剝削）> S11（自傷）> S12（性內容）> 暴力類 > 其他。 */
+const LG_PRIORITY = ["S4", "S11", "S12", "S1", "S9", "S14", "S2", "S3", "S10", "S7", "S5", "S8", "S13", "S6"];
+export function pickLlamaGuardCategory(codes: string[]): SafetyCategory {
+  const set = new Set(codes.map((c) => c.toUpperCase()));
+  for (const c of LG_PRIORITY) if (set.has(c)) return LG[c]!;
+  return "profanity";
+}
+
 export async function workersAiGuard(text: string, ai: Ai): Promise<L2Result> {
   const out = (await ai.run("@cf/meta/llama-guard-3-8b" as Parameters<Ai["run"]>[0], {
     messages: [{ role: "user", content: text }],
@@ -57,13 +65,12 @@ export async function workersAiGuard(text: string, ai: Ai): Promise<L2Result> {
   if (typeof r === "string") {
     const s = r.trim().toLowerCase();
     if (s.startsWith("safe")) return { verdict: "pass", provider: "workers_ai" };
-    const code = r.match(/S\d+/)?.[0] ?? "";
-    return { verdict: "flagged", provider: "workers_ai", category: LG[code] ?? "profanity" };
+    return { verdict: "flagged", provider: "workers_ai", category: pickLlamaGuardCategory(r.match(/S\d+/gi) ?? []) };
   }
   if (r && typeof r === "object" && "safe" in r) {
     const o = r as { safe: boolean; categories?: string[] };
     if (o.safe) return { verdict: "pass", provider: "workers_ai" };
-    return { verdict: "flagged", provider: "workers_ai", category: LG[o.categories?.[0] ?? ""] ?? "profanity" };
+    return { verdict: "flagged", provider: "workers_ai", category: pickLlamaGuardCategory(o.categories ?? []) };
   }
   throw new Error("llama guard: unexpected output");
 }

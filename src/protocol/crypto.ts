@@ -1,5 +1,5 @@
 // 請求簽章（PROTOCOL.md §1）與 turn_sig（§4）。皆使用 Web Crypto（Workers 原生）。
-import { base64ToBytes, bytesToBase64, bytesToHex, hexToBytes, te, timingSafeEqual } from "./bytes";
+import { base64ToBytes, bytesToBase64, bytesToHex, hexToBytes, te } from "./bytes";
 
 export async function sha256Hex(data: Uint8Array): Promise<string> {
   return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", data)));
@@ -33,8 +33,8 @@ export async function signRequest(deviceSecret: CryptoKey, i: SignInput): Promis
 
 export async function verifyRequest(deviceSecret: CryptoKey, i: SignInput, signatureHex: string): Promise<boolean> {
   if (!/^[0-9a-f]{64}$/.test(signatureHex)) return false;
-  const expected = await hmac(deviceSecret, await canonicalRequest(i));
-  return timingSafeEqual(expected, hexToBytes(signatureHex));
+  // 原生 HMAC verify：常數時間比較由 Web Crypto 保證
+  return crypto.subtle.verify("HMAC", deviceSecret, hexToBytes(signatureHex), te.encode(await canonicalRequest(i)));
 }
 
 // ---------- §4 turn_sig ----------
@@ -64,7 +64,8 @@ export async function verifyTurn(turnKey: CryptoKey, t: TurnFields, sigB64: stri
   } catch {
     return false;
   }
-  return timingSafeEqual(await hmac(turnKey, turnSigMessage(t)), given);
+  if (given.length !== 32) return false;
+  return crypto.subtle.verify("HMAC", turnKey, given, te.encode(turnSigMessage(t)));
 }
 
 // ---------- device_secret 加解密（D1 device_secret_enc，AES-256-GCM） ----------

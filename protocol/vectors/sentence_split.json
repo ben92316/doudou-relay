@@ -95,6 +95,15 @@
         "真的嗎？？",
         "好耶！"
       ]
+    },
+    {
+      "input": "Hello!你好。I am Doudou.我是豆豆。",
+      "expected": [
+        "Hello!",
+        "你好。",
+        "I am Doudou.",
+        "我是豆豆。"
+      ]
     }
   ]
 }

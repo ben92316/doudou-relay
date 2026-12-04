@@ -170,8 +170,9 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
 
   const providerFail = async (e: unknown): Promise<TurnOutcome> => {
     const pe = e instanceof ProviderError ? e : null;
-    if (!metaSent && deps.billing.mode === "byok" && pe?.kind === "auth") await w.error("BYOK_KEY_INVALID", { provider: pe.provider });
-    else if (!metaSent && deps.billing.mode === "byok" && pe?.kind === "quota") await w.error("BYOK_QUOTA_EXCEEDED", { provider: pe.provider });
+    // BYOK 金鑰錯誤不論 META 是否已送都要回報（Azure TTS 失敗必在 META 之後）
+    if (deps.billing.mode === "byok" && pe?.kind === "auth") await w.error("BYOK_KEY_INVALID", { provider: pe.provider });
+    else if (deps.billing.mode === "byok" && pe?.kind === "quota") await w.error("BYOK_QUOTA_EXCEEDED", { provider: pe.provider });
     else await w.error("UPSTREAM_UNAVAILABLE", pe ? { provider: pe.provider } : {});
     // 供應商失敗：本輪不計費（已播放的部分視為服務方損失）
     return { billedSec: 0, sttSec, mp3Bytes: w.audioBytes, ttfaMs, status: "error" };
@@ -308,7 +309,9 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
 
   // 短句合併：Azure 會把很短的片段（如「哈囉！」）補到約 2 秒，串接後句間空白過長；
   // 累積到 MIN_TTS_CHARS 個字母/數字才送 TTS（最後一段不論長短都送）。
+  // 只合併同一聲音的句子（english 模式中英句不可併，否則整段被判成同一語音），合併時英文句間補空白。
   let buf = "";
+  const voiceOf = (x: string) => pickVoice(x, mode, deps.persona).voice;
   const push = (s: string): boolean => {
     // L3 逐句檢查：命中時先把之前累積的正常句送出，再由 submit 換成安全語句並中止
     const c = l3Check(s);
@@ -317,7 +320,12 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
       buf = "";
       return submit(s);
     }
-    buf = buf ? buf + s : s;
+    if (buf && voiceOf(buf) !== voiceOf(s)) {
+      const prev = buf;
+      buf = "";
+      if (!submit(prev)) return false;
+    }
+    buf = buf ? joinSentences([buf, s]) : s;
     if (countSpoken(buf) < MIN_TTS_CHARS) return true;
     const out = buf;
     buf = "";

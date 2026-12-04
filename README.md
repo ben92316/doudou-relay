@@ -31,12 +31,17 @@ curl https://doudou-relay.<你的子網域>.workers.dev/healthz
 - **裝置 ID／裝置密鑰**：與 `DEVICES` 相同
 - **三把 BYOK 金鑰**與 Azure 區域
 
+`/healthz` 只回 `{"ok": true|false}`；若為 `false`，請檢查 `TURN_SIG_KEY`（64 hex）、`DEVICES`（非空 JSON 物件）與 L2 設定。
+
+> **重放保護**：`*.workers.dev` 上 Cloudflare Cache 不生效，relay 改以 isolate 內記憶體去重（盡力而為）並搭配速率限制。
+> 想要完整的重放保護，請替 Worker 綁定自己的網域（Custom Domain），並把裝置的 API Base 改成該網域。
+
 金鑰只存在裝置的加密 NVS，每次對話透過 TLS 標頭傳給你自己的 Worker，Worker 不儲存、不記錄。
 請自行遵守 Groq、Anthropic、Azure 的使用政策。
 
 ## 開發
 ```bash
 npm test && npm run typecheck
-scripts/sync-from-cloud.sh ../doudou-cloud   # 維護者：同步共用程式
+scripts/sync-from-cloud.sh ../doudou-cloud   # 維護者：同步共用程式（白名單複製，完成後自動 typecheck + test）
 ```
 `protocol/` 為協定合約與共用測試向量（與官方伺服器、韌體相同）。

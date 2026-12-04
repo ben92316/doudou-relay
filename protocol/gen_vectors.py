@@ -232,8 +232,8 @@ BR_V2_L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
 SR = {3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000]}
 
 
-def mp3_frame(version_bits=2, br_idx=4, sr_idx=2, padding=0, mono=True, payload=b""):
-    b1 = 0xE0 | (version_bits << 3) | (1 << 1) | 1  # layer III, no CRC
+def mp3_frame(version_bits=2, br_idx=4, sr_idx=2, padding=0, mono=True, payload=b"", crc=False):
+    b1 = 0xE0 | (version_bits << 3) | (1 << 1) | (0 if crc else 1)  # layer III；protection bit 0 = 有 CRC
     b2 = (br_idx << 4) | (sr_idx << 2) | (padding << 1)
     b3 = 0xC0 if mono else 0x00
     hdr = bytes([0xFF, b1, b2, b3])
@@ -251,9 +251,9 @@ def side_info_len(version_bits, mono):
     return 9 if mono else 17
 
 
-def xing_frame(tag=b"Xing", version_bits=2, mono=True):
-    pad = bytes(side_info_len(version_bits, mono))
-    return mp3_frame(version_bits=version_bits, mono=mono, payload=pad + tag + b"\x00\x00\x00\x0f")
+def xing_frame(tag=b"Xing", version_bits=2, mono=True, crc=False):
+    pad = (b"\x00\x00" if crc else b"") + bytes(side_info_len(version_bits, mono))  # CRC 2 bytes 在 side info 之前
+    return mp3_frame(version_bits=version_bits, mono=mono, payload=pad + tag + b"\x00\x00\x00\x0f", crc=crc)
 
 
 def id3(size, footer=False):
@@ -277,6 +277,7 @@ def gen_mp3_strip():
         {"name": "mpeg1_stereo_xing", "input": xing_frame(version_bits=3, mono=False)
          + mp3_frame(version_bits=3, br_idx=9, sr_idx=0, mono=False, payload=b"\x55"),
          "expected": mp3_frame(version_bits=3, br_idx=9, sr_idx=0, mono=False, payload=b"\x55")},
+        {"name": "crc_protected_xing", "input": id3(10) + xing_frame(crc=True) + f1, "expected": f1},
         {"name": "garbage_before_sync", "input": b"\x00\x01\xff\x00" + f1, "expected": f1},
         {"name": "invalid_sync_bitrate15", "input": bytes([0xFF, 0xF3, 0xF8, 0xC0]) + f1, "expected": f1},
         {"name": "no_sync", "input": b"\x00" * 50, "expected": b""},
@@ -305,6 +306,7 @@ def gen_sentence_split():
         ("", []),
         ("It costs 1.99 dollars, e.g. cheap.", ["It costs 1.99 dollars, e.g. cheap."]),
         ("真的嗎？？好耶！", ["真的嗎？？", "好耶！"]),
+        ("Hello!你好。I am Doudou.我是豆豆。", ["Hello!", "你好。", "I am Doudou.", "我是豆豆。"]),
     ]
     dump("sentence_split.json", {"cases": [{"input": i, "expected": e} for i, e in cases]})
 

@@ -3,6 +3,8 @@
 
 export interface Env {
   AI: Ai; // Workers AI（Llama Guard，L2 審查；免費額度）
+  RL_TURN?: RateLimit; // 每裝置對話速率限制（wrangler.toml [[ratelimits]]）
+  RL_VERIFY?: RateLimit; // 每裝置 BYOK 驗證速率限制
 
   // ---- vars（wrangler.toml）----
   CLAUDE_MODEL: string;

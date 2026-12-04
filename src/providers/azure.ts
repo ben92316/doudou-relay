@@ -1,5 +1,5 @@
 // TTS：Azure AI Speech Neural（輸出 16kHz 32kbps mono MP3，與計費公式一致）。
-import { classifyStatus, ProviderError, type Tts } from "./types";
+import { classifyStatus, fetchHeadersWithin, ProviderError, TIMEOUTS, type Tts } from "./types";
 
 export const AZURE_REGION_RE = /^[a-z0-9]{3,32}$/;
 
@@ -40,7 +40,7 @@ export function azureTts(apiKey: string, region: string, fetcher: typeof fetch =
     }
     let res: Response;
     try {
-      res = await fetcher(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+      res = await fetchHeadersWithin(fetcher, `https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
         method: "POST",
         headers: {
           "ocp-apim-subscription-key": apiKey,
@@ -49,7 +49,7 @@ export function azureTts(apiKey: string, region: string, fetcher: typeof fetch =
           "user-agent": "doudou-gateway",
         },
         body: ssml(text, voice, rate, speakLang, ov.gapMs),
-      });
+      }, TIMEOUTS.ttsHeaders);
     } catch (e) {
       throw new ProviderError("azure", "unavailable", String(e));
     }
@@ -64,6 +64,7 @@ export async function verifyAzureKey(apiKey: string, region: string, fetcher: ty
   const r = await fetcher(`https://${region}.api.cognitive.microsoft.com/sts/v1.0/issueToken`, {
     method: "POST",
     headers: { "ocp-apim-subscription-key": apiKey, "content-length": "0" },
+    signal: AbortSignal.timeout(TIMEOUTS.verify),
   });
   if (r.status === 401 || r.status === 403) return false;
   if (!r.ok) throw new Error(`azure ${r.status}`);

@@ -43,6 +43,9 @@ interface Opts {
   history?: TurnDeps["history"];
   /** 第 n 次（0 起算）TTS 呼叫回傳失敗 */
   ttsFailAt?: number;
+  /** 失敗時拋出的錯誤（預設 azure upstream 503） */
+  ttsError?: Error;
+  mode?: TurnDeps["mode"];
 }
 
 async function run(o: Opts) {
@@ -71,7 +74,7 @@ async function run(o: Opts) {
     },
     tts: async (r) => {
       const n = ttsCalls.push(r) - 1;
-      if (n === o.ttsFailAt) throw new ProviderError("azure", "upstream", "503");
+      if (n === o.ttsFailAt) throw o.ttsError ?? new ProviderError("azure", "unavailable", "503");
       return streamOf(mp3(r.text.length > 10 ? 3 : 2));
     },
   };
@@ -93,7 +96,7 @@ async function run(o: Opts) {
       turnKey,
       deviceId: "dev-1",
       persona: "doudou",
-      mode: "normal",
+      mode: o.mode ?? "normal",
       history: o.history ?? [],
       billing: o.byok ? { mode: "byok" } : { mode: "credit", initialBalanceSec: 1830 },
       onSafetyEvent: (layer, cat) => events.push({ type: "safety", layer, cat }),
@@ -320,5 +323,30 @@ describe("stripMp3HeadersStream 緩衝上限", () => {
     const out = await collect(chunks);
     expect(out.length).toBe(FRAME.length * 2);
     expect(out.slice(0, 2)).toEqual([0xff, 0xf3]);
+  });
+});
+
+describe("BYOK 錯誤碼（C-3）", () => {
+  it("META 之後 Azure 401 仍回 BYOK_KEY_INVALID", async () => {
+    const r = await run({ byok: true, llmChunks: [META_LINE, "因為大象的鼻子像手一樣。"], ttsFailAt: 0, ttsError: new ProviderError("azure", "auth", "401") });
+    expect(r.meta).toBeDefined();
+    expect(r.error).toEqual({ code: "BYOK_KEY_INVALID", provider: "azure" });
+  });
+  it("META 之後 Azure 429 → BYOK_QUOTA_EXCEEDED；非 BYOK 仍為 UPSTREAM_UNAVAILABLE", async () => {
+    const q = await run({ byok: true, llmChunks: [META_LINE, "因為大象的鼻子像手一樣。"], ttsFailAt: 0, ttsError: new ProviderError("azure", "quota", "429") });
+    expect(q.error).toEqual({ code: "BYOK_QUOTA_EXCEEDED", provider: "azure" });
+    const c = await run({ llmChunks: [META_LINE, "因為大象的鼻子像手一樣。"], ttsFailAt: 0, ttsError: new ProviderError("azure", "auth", "401") });
+    expect(c.error).toEqual({ code: "UPSTREAM_UNAVAILABLE", provider: "azure" });
+  });
+});
+
+describe("短句合併只併同一聲音（C-9）", () => {
+  it("english 模式：英文短句不與中文併成同一段，英文句間補空白", async () => {
+    const meta = META_LINE.replace('"mode":"normal"', '"mode":"english"');
+    const r = await run({ mode: "english", llmChunks: [meta, "Hi! ", "How are you? ", "這是大象喔，很大很大的動物。"] });
+    expect(r.ttsCalls.map((c) => [c.text, c.voice.slice(0, 2)])).toEqual([
+      ["Hi! How are you?", "en"],
+      ["這是大象喔，很大很大的動物。", "zh"],
+    ]);
   });
 });
