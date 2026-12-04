@@ -1,0 +1,45 @@
+{
+  "device_secret_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "cases": [
+    {
+      "method": "GET",
+      "path": "/v1/device/status",
+      "timestamp": 1796345700,
+      "nonce": "0011223344556677",
+      "body_hex": "",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "canonical": "GET\n/v1/device/status\n1796345700\n0011223344556677\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "3be17791ccbafe965d4c1244cdc13203614e8ce1b7546d9c1d3e35c63f328d7f"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/ota/firmware/1.2.0",
+      "timestamp": 1796345701,
+      "nonce": "a1b2c3d4e5f60718",
+      "body_hex": "",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "canonical": "GET\n/v1/ota/firmware/1.2.0\n1796345701\na1b2c3d4e5f60718\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "71980acf3db6f7f2cc826f36e4df88d37e617b43614b69e6891adbcab1c16404"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/consent",
+      "timestamp": 1796345702,
+      "nonce": "deadbeefcafebabe",
+      "body_hex": "7b22636f6e73656e745f76657273696f6e223a22323032362e31322e3031222c22616772656564223a747275657d",
+      "body_sha256": "d921c3fa22df70be1bf55862d6f1946a95285d8c7e6478919b55b0cd80bf4040",
+      "canonical": "POST\n/v1/device/consent\n1796345702\ndeadbeefcafebabe\nd921c3fa22df70be1bf55862d6f1946a95285d8c7e6478919b55b0cd80bf4040",
+      "signature": "6fe094dfcd0ca5708334c35550ab9677dcce869741859fcfe100e89f10ca0e9e"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/report",
+      "timestamp": 1796345703,
+      "nonce": "0102030405060708",
+      "body_hex": "7b2275223a22e4bda0e5a5bd222c2261223a22e597a8efbc81e68891e698afe8b186e8b186e38082222c226d6f6465223a226e6f726d616c222c227473223a313739363334353630302c22736967223a2241414141227d",
+      "body_sha256": "6dbfdbf7ea43e58ad4402b77c6e5bee030f6056710a58fb727511ecc7aca353f",
+      "canonical": "POST\n/v1/report\n1796345703\n0102030405060708\n6dbfdbf7ea43e58ad4402b77c6e5bee030f6056710a58fb727511ecc7aca353f",
+      "signature": "4d9f0265fda1853803fe6f994d8553eecdeaac08e001de03af27b62f43a7f04a"
+    }
+  ]
+}

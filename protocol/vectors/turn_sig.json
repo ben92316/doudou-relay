@@ -1,0 +1,50 @@
+{
+  "turn_sig_key_hex": "f0e0d0c0b0a090807060504030201000ffeeddccbbaa99887766554433221100",
+  "cases": [
+    {
+      "device_id": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+      "ts": 1796345760,
+      "u": "我們來練英文",
+      "a": "好呀！我們先學 Elephant，大象。",
+      "mode": "english",
+      "message": "[\"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b\",1796345760,\"我們來練英文\",\"好呀！我們先學 Elephant，大象。\",\"english\"]",
+      "sig": "aGEvioI1htXXSQMbLLej2XHYU1L8RK5rXIh08TT/Irc="
+    },
+    {
+      "device_id": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+      "ts": 1796345700,
+      "u": "大象為什麼鼻子那麼長？",
+      "a": "因為大象的鼻子就像手一樣…",
+      "mode": "normal",
+      "message": "[\"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b\",1796345700,\"大象為什麼鼻子那麼長？\",\"因為大象的鼻子就像手一樣…\",\"normal\"]",
+      "sig": "8bBWJIU5w3gyha9AYDxzdBaH1l+FLbdN1D3YgvhA254="
+    },
+    {
+      "device_id": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+      "ts": 1796345800,
+      "u": "He said \"hi\"\\",
+      "a": "line1\nline2\ttab",
+      "mode": "story",
+      "message": "[\"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b\",1796345800,\"He said \\\"hi\\\"\\\\\",\"line1\\nline2\\ttab\",\"story\"]",
+      "sig": "GMNz+yki9nvWYE+1MOi4IiZb2Q5D+UXjCell8NsqxIM="
+    },
+    {
+      "device_id": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+      "ts": 1796345900,
+      "u": "控制字元\u0001\u001f",
+      "a": "emoji 🐶 ok",
+      "mode": "normal",
+      "message": "[\"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b\",1796345900,\"控制字元\\u0001\\u001f\",\"emoji 🐶 ok\",\"normal\"]",
+      "sig": "0uECT/myII6xkQNA7BnNsCEu7czJ+eg7lX5RjiwVqec="
+    },
+    {
+      "device_id": "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+      "ts": 1796346000,
+      "u": "",
+      "a": "",
+      "mode": "normal",
+      "message": "[\"6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b\",1796346000,\"\",\"\",\"normal\"]",
+      "sig": "Ua8F6kYF4g/V2WoRHfgsHHE+BaVLBGjjjq/dshF9do4="
+    }
+  ]
+}

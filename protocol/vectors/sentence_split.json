@@ -1,0 +1,100 @@
+{
+  "cases": [
+    {
+      "input": "你好！我是豆豆。你今天好嗎？",
+      "expected": [
+        "你好！",
+        "我是豆豆。",
+        "你今天好嗎？"
+      ]
+    },
+    {
+      "input": "大象很大。牠的鼻子很長",
+      "expected": [
+        "大象很大。",
+        "牠的鼻子很長"
+      ]
+    },
+    {
+      "input": "Hello there! How are you? I am fine.",
+      "expected": [
+        "Hello there!",
+        "How are you?",
+        "I am fine."
+      ]
+    },
+    {
+      "input": "Mr. Smith has 3.5 apples. Dr. Lee too.",
+      "expected": [
+        "Mr. Smith has 3.5 apples.",
+        "Dr. Lee too."
+      ]
+    },
+    {
+      "input": "We live in the U.S. now. Yes!",
+      "expected": [
+        "We live in the U.S. now.",
+        "Yes!"
+      ]
+    },
+    {
+      "input": "Look at www.example.com please.",
+      "expected": [
+        "Look at www.example.com please."
+      ]
+    },
+    {
+      "input": "他說：「好棒！」然後笑了。",
+      "expected": [
+        "他說：「好棒！」",
+        "然後笑了。"
+      ]
+    },
+    {
+      "input": "我們先學 Elephant，大象。Say it: Elephant!",
+      "expected": [
+        "我們先學 Elephant，大象。",
+        "Say it: Elephant!"
+      ]
+    },
+    {
+      "input": "第一行\n第二行",
+      "expected": [
+        "第一行",
+        "第二行"
+      ]
+    },
+    {
+      "input": "Wow!! Really?!",
+      "expected": [
+        "Wow!!",
+        "Really?!"
+      ]
+    },
+    {
+      "input": "  。  ",
+      "expected": []
+    },
+    {
+      "input": "……",
+      "expected": []
+    },
+    {
+      "input": "",
+      "expected": []
+    },
+    {
+      "input": "It costs 1.99 dollars, e.g. cheap.",
+      "expected": [
+        "It costs 1.99 dollars, e.g. cheap."
+      ]
+    },
+    {
+      "input": "真的嗎？？好耶！",
+      "expected": [
+        "真的嗎？？",
+        "好耶！"
+      ]
+    }
+  ]
+}

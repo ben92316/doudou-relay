@@ -1,0 +1,60 @@
+{
+  "cases": [
+    {
+      "stt_sec": 4.0,
+      "mp3_bytes": 44000,
+      "initial_balance_sec": 120000,
+      "billable_sec": 20,
+      "low_balance_warn": false
+    },
+    {
+      "stt_sec": 2.0,
+      "mp3_bytes": 12000,
+      "initial_balance_sec": 5000,
+      "billable_sec": 10,
+      "low_balance_warn": false
+    },
+    {
+      "stt_sec": 0.0,
+      "mp3_bytes": 0,
+      "initial_balance_sec": 10,
+      "billable_sec": 10,
+      "low_balance_warn": true
+    },
+    {
+      "stt_sec": 10.0,
+      "mp3_bytes": 0,
+      "initial_balance_sec": 1820,
+      "billable_sec": 10,
+      "low_balance_warn": false
+    },
+    {
+      "stt_sec": 10.0,
+      "mp3_bytes": 4,
+      "initial_balance_sec": 1820,
+      "billable_sec": 20,
+      "low_balance_warn": false
+    },
+    {
+      "stt_sec": 10.0,
+      "mp3_bytes": 8,
+      "initial_balance_sec": 1819,
+      "billable_sec": 20,
+      "low_balance_warn": true
+    },
+    {
+      "stt_sec": 15.0,
+      "mp3_bytes": 160000,
+      "initial_balance_sec": 100,
+      "billable_sec": 60,
+      "low_balance_warn": true
+    },
+    {
+      "stt_sec": 3.5,
+      "mp3_bytes": 26000,
+      "initial_balance_sec": 99999,
+      "billable_sec": 10,
+      "low_balance_warn": false
+    }
+  ]
+}

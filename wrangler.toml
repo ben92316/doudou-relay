@@ -1,0 +1,23 @@
+name = "doudou-relay"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+# 隱私：不保存請求日誌
+[observability]
+enabled = false
+
+[vars]
+CLAUDE_MODEL = "claude-haiku-5-5"
+L2_PRIMARY = "workers_ai"        # workers_ai（免費）| openai（需 OPENAI_API_KEY）
+API_TIER = "dev"
+OPENAI_ZDR_APPROVED = "false"
+
+[ai]
+binding = "AI"
+
+# Secrets（npx wrangler secret put <NAME>）：
+#   DEVICES       {"<device_id>":"<device_secret 64 hex>"}
+#   TURN_SIG_KEY  64 hex（npm run gen-secret）
+#   OPENAI_API_KEY（選用）

@@ -1,0 +1,169 @@
+# 豆豆桌寵 裝置 ↔ 雲端 協定合約（Protocol Contract）
+
+> 對應 SA/SD v1.5 §4.2、§5.2、§6.1。
+> **本目錄為唯一真實來源**：協定任何變更須先改這份文件與 `vectors/`，經雙方 review 後才可改程式碼（SA/SD §11.1 協作規則 1）。
+> 韌體（`doudou-firmware`，C）與雲端（`doudou-cloud`，TypeScript）皆須通過 `vectors/` 全部測試向量。
+> 測試向量由 `gen_vectors.py`（獨立的 Python 參考實作）產生，以避免「同一份程式自己驗證自己」。
+
+協定版本：請求封裝 `0x01`、回應串流 `0x02`、合約文件 `1.0.0`。
+
+所有多位元組整數皆為 **Big-Endian**。所有文字皆為 **UTF-8**。
+
+---
+
+## 1. 請求簽章（Device HMAC）
+
+適用所有 `Device HMAC` 認證端點（`/v1/chat/turn`、`/v1/device/status`、`/v1/ota/*` …）。
+
+| Header | 格式 |
+| :--- | :--- |
+| `X-Device-Id` | 裝置 ID（UUIDv4 小寫字串） |
+| `X-Timestamp` | Unix epoch 秒，十進位字串（伺服器容許 ±300 秒） |
+| `X-Nonce` | 8 bytes 隨機數之 **16 字元小寫 hex** |
+| `X-Signature` | 見下，**64 字元小寫 hex** |
+
+```
+canonical = METHOD + "\n" + PATH + "\n" + TIMESTAMP + "\n" + NONCE + "\n" + hex(SHA256(body))
+signature = hex( HMAC-SHA256( key = device_secret(32 bytes raw), msg = UTF-8(canonical) ) )
+```
+
+- `METHOD`：大寫（`GET` / `POST`）。
+- `PATH`：請求路徑**含查詢字串**，不含 scheme/host（例：`/v1/ota/firmware/1.2.0`）。
+- `body` 為空（GET）時取空字串之 SHA-256：`e3b0c442…b855`。
+- `device_secret` 於 NVS / 產線工具中以 64 字元 hex 保存，計算時須先解成 32 bytes。
+
+> **v1.5 文件澄清**：SA/SD 寫作 `method + path + timestamp + nonce + sha256_body` 直接相接；
+> 本合約以 `\n` 分隔各欄位，消除任何拼接歧義。
+
+伺服器端另以 Cache/Rate-limit 拒絕 60 秒內重複的 `(device_id, nonce)`。
+
+---
+
+## 2. `/v1/chat/turn` 請求封裝（Content-Type: `application/x-doudou-turn`）
+
+```
+offset size  欄位
+0      2     Magic   0x44 0x51 ("DQ")
+2      1     Ver     0x01
+3      1     Flags   bitmask（目前全部保留，須為 0；接收端忽略未知位元）
+4      4     Ctx_Len uint32 BE，Context JSON 位元組數，1 ≤ Ctx_Len ≤ 4096
+8      N     Context JSON（UTF-8）
+8+N    M     WAV：44-byte 標準 RIFF 標頭 + PCM 16kHz / 16-bit / Mono，PCM ≤ 15 秒（480,000 bytes）
+```
+
+伺服器驗證：Magic、Ver、Ctx_Len 範圍、WAV 標頭（`RIFF`/`WAVE`/`fmt `、PCM=1、1 ch、16000 Hz、16 bit）、總長上限
+`8 + 4096 + 44 + 480000`。任一失敗 → HTTP `400`。
+
+### Context JSON
+
+```json
+{
+  "pet_persona": "doudou",
+  "history": [
+    { "u": "孩子的話", "a": "AI 回覆", "mode": "normal", "ts": 1796345700, "sig": "<base64>" }
+  ]
+}
+```
+
+- `history` 最多 6 筆，舊到新排列；`mode ∈ {normal, english, story}`。
+- 伺服器逐筆驗證 `sig`（§4）且 `now - ts ≤ 1800`，不通過者**靜默丟棄**。
+
+---
+
+## 3. 回應串流（Content-Type: `application/octet-stream`）
+
+```
+串流開頭：0x44 0x44 ("DD") 0x02
+接著連續 TLV：
+  Type   1 byte
+  Length 4 bytes uint32 BE
+  Value  Length bytes
+```
+
+| Type | 名稱 | Value | 次數 | 上限 |
+| :--- | :--- | :--- | :--- | :--- |
+| `0x01` | META | UTF-8 JSON | 恰好 1 次，最先送出（ERROR 可取代） | 4,096 B |
+| `0x02` | AUDIO | MP3 bytes（16 kHz 32 kbps），依序串接播放 | 0..n | 65,536 B / 封包 |
+| `0x03` | TRAILER | UTF-8 JSON | 正常結束時 1 次，最後送出 | 8,192 B |
+| `0x04` | ERROR | UTF-8 JSON `{"code": "...", "provider"?: "...", "message"?: "..."}` | 至多 1 次，之後串流結束 | 1,024 B |
+
+- 未知 Type：接收端依 Length **略過**（向前相容），但 Length 超過 65,536 視為協定錯誤。
+- 已知 Type 超過上限 → 協定錯誤，裝置中止本輪。
+- AUDIO 的 Length 可為 0（心跳，略過）。
+- 錯誤代碼：`BYOK_KEY_INVALID`、`BYOK_QUOTA_EXCEEDED`、`NO_BALANCE`、`RATE_LIMITED`、`CONSENT_REQUIRED`、
+  `BAD_REQUEST`、`UPSTREAM_UNAVAILABLE`、`INTERNAL`。
+
+> HTTP 層錯誤（簽章錯、格式錯）直接回非 200 狀態碼與 JSON，**不使用** TLV。
+> TLV ERROR 僅用於已回 200 後的串流中錯誤。
+
+### META JSON
+
+```json
+{ "turn_id": "trn_…", "emotion": "happy", "mode": "english", "keep_listening": true,
+  "flashcard": { "word": "Elephant", "phonetic": "/ˈel.ɪ.fənt/", "zh": "大象", "icon_id": "animal_elephant" },
+  "story_state": null, "safety_triggered": false }
+```
+
+`emotion ∈ {idle, listening, thinking, happy, sad, surprised, dizzy, sleeping}`，未知值裝置以 `idle` 顯示。
+
+### TRAILER JSON
+
+```json
+{ "turn_id": "trn_…", "u": "…", "a": "…", "mode": "english", "ts": 1796345760,
+  "sig": "<base64>", "store": true,
+  "billing": { "mode": "credit", "billed_sec": 20, "low_balance_warn": false } }
+```
+
+- `store=false`（安全攔截輪）：不寫入對話記憶，但仍覆寫「最後一輪回報槽」。
+- BYOK：`billing = { "mode": "byok", "billed_sec": 0, "low_balance_warn": false }`。
+
+---
+
+## 4. 記憶簽章 `turn_sig`（僅伺服器計算與驗證）
+
+```
+msg = JSON.stringify([device_id, ts, u, a, mode])      // 緊湊格式、非 ASCII 字元不跳脫
+sig = base64( HMAC-SHA256( key = TURN_SIG_KEY(32 bytes raw), msg = UTF-8(msg) ) )   // 標準 base64，含 '=' padding
+```
+
+- 驗證時須以**常數時間**比較。
+- `/v1/chat/turn`：`now - ts ≤ 1800` 秒；`/v1/report`：`now - ts ≤ 86400` 秒。
+- 裝置只需原樣保存並回傳 `sig`，不需計算。
+
+---
+
+## 5. 計費秒數
+
+```
+tts_sec      = mp3_bytes × 8 / 32000           （實數，不先取整）
+billable_sec = ceil( max(10, stt_sec + tts_sec) / 10 ) × 10
+low_balance_warn = (initial_balance_sec − billable_sec) < 1800
+```
+
+BYOK 模式一律 `billed_sec = 0`。
+
+---
+
+## 6. MP3 多句串接：檔頭剝除
+
+Worker 轉發**第 2 句起**的 TTS MP3 時：
+
+1. 若開頭為 `ID3`：讀 10-byte 標頭，`size` 為 4 bytes syncsafe 整數（每 byte 7 bits）；
+   跳過 `10 + size` bytes（flags bit 4 設定時再加 10 bytes footer）。
+2. 自目前位置找第一個 MPEG Audio frame sync（`b0 == 0xFF && (b1 & 0xE0) == 0xE0`，且 layer = III、bitrate/samplerate index 合法）。
+3. 若該 frame 於 side-info 之後含 `Xing` 或 `Info` 標記，整個 frame（依 bitrate/samplerate/padding 算長度）一併跳過。
+4. 回傳剩餘位元組。找不到 frame sync 時回傳空陣列。
+
+Layer III frame 長度：MPEG-1 `144 × bitrate / samplerate + padding`；MPEG-2/2.5 `72 × bitrate / samplerate + padding`。
+
+---
+
+## 7. 斷句規則（伺服器端，餵 TTS 用）
+
+- 中文 `。！？`：立即斷句；其後緊接的連續終止符（`。！？!?`）與閉合引號（`」』）"'`）併入同一句。
+- 英文 `. ! ?`：須後接空白或字串結尾，且 `.` 不屬於小數（前後皆數字）、
+  也不屬於縮寫（`Mr. Mrs. Ms. Dr. St. Jr. Sr. vs. etc. e.g. i.e. U.S. U.K. a.m. p.m.`）。
+- 換行 `\n` 視為斷句。
+- 每句前後 trim；不含任何字母或數字（Unicode `\p{L}` / `\p{N}`）的片段捨棄。
+
+測試向量見 `vectors/sentence_split.json`。
