@@ -135,7 +135,6 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
   const ts = deps.now();
   let sttSec = 0;
   let ttfaMs: number | null = null;
-  let metaSent = false;
 
   const finishBilling = () => {
     if (deps.billing.mode === "byok") return { billedSec: 0, warn: false };
@@ -159,21 +158,30 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
   /** 安全／錯誤短路：META 指示裝置播放 SD 卡預錄語句，不送 AUDIO。
    *  not_heard（沒聽到）與 l2_unavailable（我方審查不可用）不是孩子造成的，不計費。 */
   const localReply = async (u: string, sfx: LocalSfx, safety: boolean): Promise<TurnOutcome> => {
-    await w.meta({
-      turn_id: turnId, emotion: "idle", mode: deps.mode, keep_listening: sfx === "not_heard",
-      flashcard: null, story_state: null, safety_triggered: safety, local_sfx: sfx,
-    });
     const charge = sfx !== "not_heard" && sfx !== "l2_unavailable";
-    const billedSec = await trailer(u, SAFE_PHRASES[sfx], deps.mode, false, charge);
+    const send = async () => {
+      await w.meta({
+        turn_id: turnId, emotion: "idle", mode: deps.mode, keep_listening: sfx === "not_heard",
+        flashcard: null, story_state: null, safety_triggered: safety, local_sfx: sfx,
+      });
+      return trailer(u, SAFE_PHRASES[sfx], deps.mode, false, charge);
+    };
+    let billedSec = 0;
+    if (charge) billedSec = await send();
+    else await send().catch(() => {}); // 免費輪次：客戶端斷線也不可拋出，否則 runBilledTurn 會改走斷線計費
     return { billedSec, sttSec, mp3Bytes: 0, ttfaMs: null, status: safety ? "safety" : "ok" };
   };
 
   const providerFail = async (e: unknown): Promise<TurnOutcome> => {
     const pe = e instanceof ProviderError ? e : null;
     // BYOK 金鑰錯誤不論 META 是否已送都要回報（Azure TTS 失敗必在 META 之後）
-    if (deps.billing.mode === "byok" && pe?.kind === "auth") await w.error("BYOK_KEY_INVALID", { provider: pe.provider });
-    else if (deps.billing.mode === "byok" && pe?.kind === "quota") await w.error("BYOK_QUOTA_EXCEEDED", { provider: pe.provider });
-    else await w.error("UPSTREAM_UNAVAILABLE", pe ? { provider: pe.provider } : {});
+    try {
+      if (deps.billing.mode === "byok" && pe?.kind === "auth") await w.error("BYOK_KEY_INVALID", { provider: pe.provider });
+      else if (deps.billing.mode === "byok" && pe?.kind === "quota") await w.error("BYOK_QUOTA_EXCEEDED", { provider: pe.provider });
+      else await w.error("UPSTREAM_UNAVAILABLE", pe ? { provider: pe.provider } : {});
+    } catch {
+      /* 客戶端已斷線：仍不計費，不可拋出（否則 runBilledTurn 會改走斷線計費） */
+    }
     // 供應商失敗：本輪不計費（已播放的部分視為服務方損失）
     return { billedSec: 0, sttSec, mp3Bytes: w.audioBytes, ttfaMs, status: "error" };
   };
@@ -281,7 +289,6 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
   }
 
   await w.meta({ turn_id: turnId, ...meta, safety_triggered: false });
-  metaSent = true;
   const mode = meta.mode;
 
   // ---------- 4. 逐句 L3 輸出 + TTS 預取 ----------
@@ -316,8 +323,9 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
     // L3 逐句檢查：命中時先把之前累積的正常句送出，再由 submit 換成安全語句並中止
     const c = l3Check(s);
     if (c && isBlocking(c)) {
-      if (buf) submit(buf);
+      const prev = buf;
       buf = "";
+      if (prev && !submit(prev)) return false; // 已換成安全語句，不可再送第二次
       return submit(s);
     }
     if (buf && voiceOf(buf) !== voiceOf(s)) {

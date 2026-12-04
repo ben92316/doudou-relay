@@ -52,10 +52,10 @@ const seenNonces = new Map<string, number>(); // key → 到期時間（秒）�
 
 function nonceSeenLocal(key: string, t: number): boolean {
   const exp = seenNonces.get(key);
-  if (exp !== undefined && exp > t) return true;
+  if (exp !== undefined && exp >= t) return true; // 含端點：±300 秒容差的兩端相距正好 600 秒
   // 清掉過期與超量的最舊項目
   for (const [k, e] of seenNonces) {
-    if (e > t && seenNonces.size < NONCE_MAP_MAX) break;
+    if (e >= t && seenNonces.size < NONCE_MAP_MAX) break;
     seenNonces.delete(k);
   }
   seenNonces.set(key, t + NONCE_TTL_SEC);

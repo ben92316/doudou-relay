@@ -22,7 +22,8 @@ export function groqStt(apiKey: string, fetcher: typeof fetch = fetch): Stt {
     }
     if (!res.ok) throw classifyStatus("groq", res.status, await res.text().catch(() => ""));
     const j = (await res.json()) as { text?: string; duration?: number };
-    return { text: (j.text ?? "").trim(), durationSec: Number(j.duration ?? 0) };
+    const d = Number(j.duration);
+    return { text: (j.text ?? "").trim(), durationSec: Number.isFinite(d) && d > 0 ? d : 0 };
   };
 }
 

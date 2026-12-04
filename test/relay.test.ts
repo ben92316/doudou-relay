@@ -5,6 +5,7 @@ import worker, { configProblems, readBody, readByok } from "../src/index";
 import type { Env } from "../src/env";
 import { hexToBytes } from "../src/protocol/bytes";
 import { importHmacKey, signRequest } from "../src/protocol/crypto";
+import { parseResponse } from "../src/protocol/tlv";
 
 const DEV = "3f2a1c9e-0000-4000-8000-000000000001";
 const SECRET = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
@@ -144,12 +145,15 @@ describe("BYOK 錯誤碼（R-2）", () => {
     expect(readByok(new Headers({ ...FULL, "x-byok-azure-region": "East Asia" }))).toBe("partial");
     expect(readByok(new Headers(FULL))).toEqual({ groq: "g", anthropic: "a", azure: "z", region: "eastasia" });
   });
-  it("/v1/chat/turn：全無 BYOK_REQUIRED、半套 BYOK_INCOMPLETE、超過速率 429", async () => {
+  it("/v1/chat/turn：全無 BYOK_REQUIRED、半套 BYOK_INCOMPLETE、超過速率 TLV RATE_LIMITED", async () => {
     const b = turnBody();
     expect(await err(await worker.fetch(await signed("POST", "/v1/chat/turn", b), env(), ctx))).toBe("BYOK_REQUIRED");
     expect(await err(await worker.fetch(await signed("POST", "/v1/chat/turn", b, { "x-byok-groq-key": "g" }), env(), ctx))).toBe("BYOK_INCOMPLETE");
     const r = await worker.fetch(await signed("POST", "/v1/chat/turn", b, FULL), env({ RL_TURN: limiter(false) }), ctx);
-    expect(r.status).toBe(429);
+    expect(r.status).toBe(200);
+    const ev = parseResponse(new Uint8Array(await r.arrayBuffer())).events;
+    expect(ev).toHaveLength(1);
+    expect(JSON.parse(new TextDecoder().decode(ev[0]!.payload)).code).toBe("RATE_LIMITED");
   });
   it("/v1/byok/verify：全無 BYOK_REQUIRED、半套 BYOK_INCOMPLETE、超過速率 429", async () => {
     expect(await err(await worker.fetch(await signed("POST", "/v1/byok/verify"), env(), ctx))).toBe("BYOK_REQUIRED");

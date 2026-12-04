@@ -6,7 +6,7 @@ import { httpError, json, now } from "./http";
 import { hexToBytes } from "./protocol/bytes";
 import { importHmacKey } from "./protocol/crypto";
 import { ENVELOPE_MAX, parseContext, parseEnvelope } from "./protocol/envelope";
-import { TlvWriter } from "./protocol/tlv";
+import { TlvWriter, tlvErrorResponse } from "./protocol/tlv";
 import { claudeLlm, verifyAnthropicKey } from "./providers/anthropic";
 import { AZURE_REGION_RE, azureTts, verifyAzureKey } from "./providers/azure";
 import { groqStt, verifyGroqKey } from "./providers/groq";
@@ -52,7 +52,7 @@ async function handleTurn(req: Request, env: Env, ctx: ExecutionContext, deviceI
   if (!context) return httpError(400, "BAD_CONTEXT");
   const byok = readByok(req.headers);
   if (!byok || byok === "partial") return byokError(byok as null | "partial");
-  if (env.RL_TURN && !(await env.RL_TURN.limit({ key: deviceId })).success) return httpError(429, "RATE_LIMITED");
+  if (env.RL_TURN && !(await env.RL_TURN.limit({ key: deviceId })).success) return tlvErrorResponse("RATE_LIMITED"); // 與 cloud 一致：TLV ERROR
   const hdrMode = req.headers.get("x-session-mode") as Mode | null;
   const mode: Mode = hdrMode && MODES.includes(hdrMode) ? hdrMode : "normal";
   const history = await verifiedHistory(await turnKey(env), deviceId, context.history, now());

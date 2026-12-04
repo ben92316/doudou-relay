@@ -38,6 +38,10 @@ export function frame(type: number, payload: Uint8Array): Uint8Array {
 
 export const jsonFrame = (type: number, obj: unknown) => frame(type, te.encode(JSON.stringify(obj)));
 
+/** 只含一個 ERROR frame 的完整回應（HTTP 200；開始串流前就拒絕時用）。 */
+export const tlvErrorResponse = (code: ErrorCode, extra: Record<string, string> = {}) =>
+  new Response(concat(RESP_MAGIC, jsonFrame(T_ERROR, { code, ...extra })), { headers: { "content-type": "application/octet-stream" } });
+
 /** 將任意長度 MP3 切成 ≤ 64KB 的 AUDIO 封包。 */
 export function audioFrames(mp3: Uint8Array): Uint8Array[] {
   const out: Uint8Array[] = [];
