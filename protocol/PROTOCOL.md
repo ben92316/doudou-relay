@@ -5,7 +5,7 @@
 > 韌體（`doudou-firmware`，C）與雲端（`doudou-cloud`，TypeScript）皆須通過 `vectors/` 全部測試向量。
 > 測試向量由 `gen_vectors.py`（獨立的 Python 參考實作）產生，以避免「同一份程式自己驗證自己」。
 
-協定版本：請求封裝 `0x01`、回應串流 `0x02`、合約文件 `1.0.0`。
+協定版本：請求封裝 `0x01`、回應串流 `0x02`、合約文件 `1.1.0`。
 
 所有多位元組整數皆為 **Big-Endian**。所有文字皆為 **UTF-8**。
 
@@ -53,6 +53,16 @@ offset size  欄位
 
 伺服器驗證：Magic、Ver、Ctx_Len 範圍、WAV 標頭（`RIFF`/`WAVE`/`fmt `、PCM=1、1 ch、16000 Hz、16 bit）、總長上限
 `8 + 4096 + 44 + 480000`。任一失敗 → HTTP `400`。
+
+### 選用標頭
+
+| Header | 值 | 說明 |
+| :--- | :--- | :--- |
+| `X-Session-Mode` | `normal` / `english` / `story` | 本輪模式，裝置取自上一輪 META 的 `mode`（首輪或逾時後送 `normal`）。缺少或非法值 → 伺服器視為 `normal`（不回 400）。 |
+| `X-Fw-Version` | `X.Y.Z` | 韌體版本；`/v1/device/status` 據此更新裝置紀錄，其他端點忽略。 |
+| `X-BYOK-Groq-Key`、`X-BYOK-Anthropic-Key`、`X-BYOK-Azure-Key`、`X-BYOK-Azure-Region` | 字串 | 完全 BYOK（SA/SD §5.3）：四者全有才啟用；只有部分或區域格式不符 `^[a-z0-9]{3,32}$` → `400 BYOK_INCOMPLETE`，絕不以營運方金鑰補位。 |
+
+以上標頭**不列入**簽章 canonical（§1），由 TLS 保護。
 
 ### Context JSON
 
