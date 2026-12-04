@@ -37,6 +37,18 @@ signature = hex( HMAC-SHA256( key = device_secret(32 bytes raw), msg = UTF-8(can
 
 伺服器端另以 Cache/Rate-limit 拒絕 600 秒內重複的 `(device_id, nonce)`（Cache API 為 per-colo，屬盡力而為）。
 
+### 1.1 `/v1/device/register`（DIY 套件，無 HMAC）
+
+Body：`{"activation_code": "...", "mac_hash": "<64 hex>"}`，上限 **1,024 bytes**（超過 → `413 TOO_LARGE`）。
+
+| 狀況 | 回應 |
+|---|---|
+| 新 `mac_hash` + 未兌換啟用碼 | `200 {"device_id","device_secret"}` |
+| 已註冊的 `mac_hash` + **原本綁定該裝置**的啟用碼 | `200`，沿用 `device_id`（保留點數），輪替 `device_secret` |
+| 已註冊的 `mac_hash` + 其他啟用碼 | `409 MAC_ALREADY_REGISTERED`（不覆寫密鑰、不消耗啟用碼） |
+| 啟用碼已被其他裝置兌換（含併發兌換的後到者） | `409 CODE_USED` |
+| 啟用碼不存在 | `404 CODE_NOT_FOUND` |
+
 ---
 
 ## 2. `/v1/chat/turn` 請求封裝（Content-Type: `application/x-doudou-turn`）
@@ -164,6 +176,13 @@ low_balance_warn = (initial_balance_sec − billable_sec) < 1800
 
 BYOK 模式一律 `billed_sec = 0`。
 
+點數扣款流程（伺服器端）：
+
+1. 進入對話管線前**原子預扣 10 秒**（`balance_sec >= 10` 才扣，否則 TLV `NO_BALANCE`），避免並發請求透支。
+2. 本輪結束後**一律結算**（含錯誤與斷線），以實際 `billed_sec` 與預扣的差額多退少補，餘額不低於 0。
+3. 不計費（`billed_sec = 0`，退還預扣）：`local_sfx = not_heard`、`local_sfx = l2_unavailable`、TLV `ERROR`（供應商失敗）、伺服器內部錯誤。
+4. 客戶端中途斷線：依已耗用的 `stt_sec` 與已送出的 MP3 位元組照上式計費（不可藉斷線免費）。
+
 ---
 
 ## 6. MP3 多句串接：檔頭剝除
@@ -175,6 +194,8 @@ Worker 轉發**第 2 句起**的 TTS MP3 時：
 2. 自目前位置找第一個 MPEG Audio frame sync（`b0 == 0xFF && (b1 & 0xE0) == 0xE0`，且 layer = III、bitrate/samplerate index 合法）。
 3. 若該 frame 於 side-info 之後含 `Xing` 或 `Info` 標記，整個 frame（依 bitrate/samplerate/padding 算長度）一併跳過。
 4. 回傳剩餘位元組。找不到 frame sync 時回傳空陣列。
+
+串流實作最多緩衝開頭 64 KB；ID3 宣告大小超過時以計數方式丟棄剩餘 tag，不無限緩衝。
 
 Layer III frame 長度：MPEG-1 `144 × bitrate / samplerate + padding`；MPEG-2/2.5 `72 × bitrate / samplerate + padding`。
 

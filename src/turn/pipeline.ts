@@ -33,6 +33,15 @@ export interface TurnDeps {
   now: () => number; // 秒
   nowMs: () => number;
   startMs: number;
+  /** 選用：即時用量（STT 秒數），供呼叫端在本函式拋例外（如客戶端斷線）時仍能依實際耗用計費。 */
+  meter?: { sttSec: number };
+}
+
+/** 寫入客戶端串流失敗（多為斷線）：不是供應商錯誤，必須往外拋，讓呼叫端依實際耗用計費。 */
+export class ClientStreamError extends Error {
+  constructor(readonly cause: unknown) {
+    super("client stream write failed");
+  }
 }
 
 export interface TurnOutcome {
@@ -134,8 +143,8 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
     return { billedSec: b, warn: lowBalanceWarn(deps.billing.initialBalanceSec, b) };
   };
 
-  const trailer = async (rawU: string, rawA: string, mode: Mode, store: boolean) => {
-    const { billedSec, warn } = finishBilling();
+  const trailer = async (rawU: string, rawA: string, mode: Mode, store: boolean, charge = true) => {
+    const { billedSec, warn } = charge ? finishBilling() : { billedSec: 0, warn: false };
     // TRAILER 上限 8,192 B：先截斷 u/a 再簽章，確保寫入的就是被簽的內容
     const u = clampJsonBytes(rawU, TRAILER_U_MAX_BYTES);
     const a = clampJsonBytes(rawA, TRAILER_A_MAX_BYTES);
@@ -147,13 +156,15 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
     return billedSec;
   };
 
-  /** 安全／錯誤短路：META 指示裝置播放 SD 卡預錄語句，不送 AUDIO。 */
+  /** 安全／錯誤短路：META 指示裝置播放 SD 卡預錄語句，不送 AUDIO。
+   *  not_heard（沒聽到）與 l2_unavailable（我方審查不可用）不是孩子造成的，不計費。 */
   const localReply = async (u: string, sfx: LocalSfx, safety: boolean): Promise<TurnOutcome> => {
     await w.meta({
       turn_id: turnId, emotion: "idle", mode: deps.mode, keep_listening: sfx === "not_heard",
       flashcard: null, story_state: null, safety_triggered: safety, local_sfx: sfx,
     });
-    const billedSec = await trailer(u, SAFE_PHRASES[sfx], deps.mode, false);
+    const charge = sfx !== "not_heard" && sfx !== "l2_unavailable";
+    const billedSec = await trailer(u, SAFE_PHRASES[sfx], deps.mode, false, charge);
     return { billedSec, sttSec, mp3Bytes: 0, ttfaMs: null, status: safety ? "safety" : "ok" };
   };
 
@@ -162,8 +173,8 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
     if (!metaSent && deps.billing.mode === "byok" && pe?.kind === "auth") await w.error("BYOK_KEY_INVALID", { provider: pe.provider });
     else if (!metaSent && deps.billing.mode === "byok" && pe?.kind === "quota") await w.error("BYOK_QUOTA_EXCEEDED", { provider: pe.provider });
     else await w.error("UPSTREAM_UNAVAILABLE", pe ? { provider: pe.provider } : {});
-    const { billedSec } = metaSent ? finishBilling() : { billedSec: 0 };
-    return { billedSec, sttSec, mp3Bytes: w.audioBytes, ttfaMs, status: "error" };
+    // 供應商失敗：本輪不計費（已播放的部分視為服務方損失）
+    return { billedSec: 0, sttSec, mp3Bytes: w.audioBytes, ttfaMs, status: "error" };
   };
 
   // ---------- 1. STT ----------
@@ -172,6 +183,7 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
     const r = await deps.providers.stt(wav, deps.mode === "english" ? null : "zh");
     text = r.text;
     sttSec = r.durationSec;
+    if (deps.meter) deps.meter.sttSec = sttSec;
   } catch (e) {
     return providerFail(e);
   }
@@ -341,7 +353,11 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
         if (done) break;
         if (value && value.length) {
           if (ttfaMs === null) ttfaMs = deps.nowMs() - deps.startMs;
-          await w.audio(value);
+          try {
+            await w.audio(value);
+          } catch (e) {
+            throw new ClientStreamError(e);
+          }
         }
       }
     }
@@ -355,6 +371,7 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
     await Promise.allSettled([feeder, producer]);
     // 已預取但未播放的 TTS 串流：取消以釋放連線
     for (let j = await ttsJobs.next(); !j.done; j = await ttsJobs.next()) j.value.then((b) => b.cancel()).catch(() => {});
+    if (e instanceof ClientStreamError) throw e; // 斷線：不送 ERROR、不歸零計費，交由呼叫端結算
     return providerFail(e);
   }
 

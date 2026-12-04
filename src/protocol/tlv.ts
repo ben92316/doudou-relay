@@ -53,6 +53,8 @@ export class TlvWriter {
   private metaSent = false;
   private closed = false;
   audioBytes = 0;
+  /** 底層串流寫入／關閉失敗（多為客戶端斷線）。計費端據此判斷「斷線」而非「內部錯誤」。 */
+  streamFailed = false;
 
   constructor(private readonly w: WritableStreamDefaultWriter<Uint8Array>) {}
 
@@ -62,7 +64,12 @@ export class TlvWriter {
       this.started = true;
       b = concat(RESP_MAGIC, b);
     }
-    await this.w.write(b);
+    try {
+      await this.w.write(b);
+    } catch (e) {
+      this.streamFailed = true;
+      throw e;
+    }
   }
 
   async meta(obj: unknown) {
@@ -92,7 +99,12 @@ export class TlvWriter {
   async close() {
     if (this.closed) return;
     this.closed = true;
-    await this.w.close();
+    try {
+      await this.w.close();
+    } catch (e) {
+      this.streamFailed = true;
+      throw e;
+    }
   }
 }
 
