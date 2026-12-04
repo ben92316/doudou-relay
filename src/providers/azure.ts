@@ -7,14 +7,37 @@ function escapeXml(s: string): string {
   return s.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]!);
 }
 
-export function ssml(text: string, voice: string, rate: string): string {
+/** 句與句之間的停頓（毫秒）。 */
+export const SENTENCE_GAP_MS = 200;
+
+/** speakLang：多語聲音（*Multilingual*）可用 <lang> 指定口音，例如 zh-TW。 */
+export function ssml(text: string, voice: string, rate: string, speakLang?: string, gapMs = SENTENCE_GAP_MS): string {
   const lang = voice.slice(0, 5);
-  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${lang}"><voice name="${voice}"><prosody rate="${rate}">${escapeXml(text)}</prosody></voice></speak>`;
+  let body = `<prosody rate="${rate}">${escapeXml(text)}</prosody>`;
+  if (speakLang) body = `<lang xml:lang="${speakLang}">${body}</lang>`;
+  // 逐句合成再串接：Azure 預設每段前後各加靜音，串起來句間會空 1–1.5 秒 → 改為開頭 0、結尾固定短停頓。
+  const sil = `<mstts:silence type="Leading-exact" value="0ms"/><mstts:silence type="Tailing-exact" value="${gapMs}ms"/><mstts:silence type="Sentenceboundary-exact" value="${gapMs}ms"/>`;
+  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="${lang}"><voice name="${voice}">${sil}${body}</voice></speak>`;
 }
 
-export function azureTts(apiKey: string, region: string, fetcher: typeof fetch = fetch): Tts {
+export interface AzureVoiceOverride {
+  zhVoice?: string; // 取代豆豆預設中文聲音，例：zh-CN-XiaoyouMultilingualNeural
+  zhLang?: string; // 搭配多語聲音指定口音，例：zh-TW
+  zhRate?: string; // 例："+10%"
+  gapMs?: number; // 句間停頓（毫秒）
+}
+
+export function azureTts(apiKey: string, region: string, fetcher: typeof fetch = fetch, ov: AzureVoiceOverride = {}): Tts {
   if (!AZURE_REGION_RE.test(region)) throw new ProviderError("azure", "auth", "invalid region");
-  return async ({ text, voice, rate }) => {
+  return async (req) => {
+    let { voice, rate } = req;
+    const { text } = req;
+    let speakLang: string | undefined;
+    if (voice === ZH_VOICE.doudou) {
+      if (ov.zhVoice) voice = ov.zhVoice;
+      if (ov.zhRate) rate = ov.zhRate;
+      speakLang = ov.zhLang;
+    }
     let res: Response;
     try {
       res = await fetcher(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
@@ -25,7 +48,7 @@ export function azureTts(apiKey: string, region: string, fetcher: typeof fetch =
           "x-microsoft-outputformat": "audio-16khz-32kbitrate-mono-mp3",
           "user-agent": "doudou-gateway",
         },
-        body: ssml(text, voice, rate),
+        body: ssml(text, voice, rate, speakLang, ov.gapMs),
       });
     } catch (e) {
       throw new ProviderError("azure", "unavailable", String(e));

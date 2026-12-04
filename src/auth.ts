@@ -26,7 +26,7 @@ export async function deviceKeys(env: Env): Promise<Map<string, CryptoKey>> {
   return map;
 }
 
-/** 防重放：同 colo 60 秒內重複的 (device, nonce) 拒絕（盡力而為）。 */
+/** 防重放：同 colo 600 秒內重複的 (device, nonce) 拒絕（盡力而為）。 */
 async function nonceSeen(deviceId: string, nonce: string): Promise<boolean> {
   if (typeof caches === "undefined") return false;
   const cache = (caches as unknown as { default: Cache }).default;

@@ -28,7 +28,8 @@ export function parseFrameHeader(b: Uint8Array, o: number): FrameInfo | null {
   return { length, sideInfo };
 }
 
-function skipId3(b: Uint8Array): number {
+/** 連續 ID3v2 tag 的結束位移（可能超過 b.length：tag 尚未收齊）。 */
+function id3End(b: Uint8Array): number {
   let o = 0;
   // 允許連續多個 ID3 tag
   while (o + 10 <= b.length && b[o] === 0x49 && b[o + 1] === 0x44 && b[o + 2] === 0x33) {
@@ -36,7 +37,11 @@ function skipId3(b: Uint8Array): number {
     const footer = (b[o + 5]! & 0x10) !== 0 ? 10 : 0;
     o += 10 + size + footer;
   }
-  return Math.min(o, b.length);
+  return o;
+}
+
+function skipId3(b: Uint8Array): number {
+  return Math.min(id3End(b), b.length);
 }
 
 /** 回傳去除 ID3v2 與 Xing/Info frame 後、自第一個 audio frame 開始的 subarray。 */
@@ -57,12 +62,16 @@ export function stripMp3Headers(b: Uint8Array): Uint8Array {
   return b.subarray(o);
 }
 
+/** 串流版最多緩衝的開頭位元組數；異常超大的 ID3 header 超過此值即放棄等待，直接以目前緩衝剝除後透傳。 */
+export const STRIP_STREAM_MAX_BUFFER = 64 * 1024;
+
 /**
- * 串流版：累積開頭位元組直到可判斷（最多 4KB + ID3 大小），之後原樣透傳。
+ * 串流版：累積開頭位元組直到可判斷（最多 4KB + ID3 大小，上限 STRIP_STREAM_MAX_BUFFER），之後原樣透傳。
  * 用於第 2 句起的 Azure TTS 串流。
  */
-export function stripMp3HeadersStream(): TransformStream<Uint8Array, Uint8Array> {
+export function stripMp3HeadersStream(maxBuffer = STRIP_STREAM_MAX_BUFFER): TransformStream<Uint8Array, Uint8Array> {
   let buf: Uint8Array | null = new Uint8Array(0);
+  let skip = 0; // 超大 ID3 尚待丟棄的位元組（不緩衝，只計數）
   const flushBuf = (ctrl: TransformStreamDefaultController<Uint8Array>) => {
     if (!buf) return;
     const out = stripMp3Headers(buf);
@@ -72,11 +81,27 @@ export function stripMp3HeadersStream(): TransformStream<Uint8Array, Uint8Array>
   return new TransformStream({
     transform(chunk, ctrl) {
       if (!buf) return ctrl.enqueue(chunk);
+      if (skip) {
+        const n = Math.min(skip, chunk.length);
+        skip -= n;
+        chunk = chunk.subarray(n);
+        if (!chunk.length) return;
+      }
       const n = new Uint8Array(buf.length + chunk.length);
       n.set(buf);
       n.set(chunk, buf.length);
       buf = n;
-      if (ready(buf)) flushBuf(ctrl);
+      if (ready(buf)) return flushBuf(ctrl);
+      if (buf.length >= maxBuffer) {
+        const end = id3End(buf);
+        if (end > buf.length) {
+          // ID3 宣告的大小超過緩衝上限：改以計數丟棄剩餘 tag，緩衝歸零後繼續找 frame
+          skip = end - buf.length;
+          buf = new Uint8Array(0);
+        } else {
+          flushBuf(ctrl); // 上限內仍找不到 frame：不再等待，剝除可判斷的部分後透傳
+        }
+      }
     },
     flush(ctrl) {
       flushBuf(ctrl);

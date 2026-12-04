@@ -6,7 +6,7 @@ import { billableSec, lowBalanceWarn } from "../protocol/billing";
 import { signTurn } from "../protocol/crypto";
 import type { HistoryTurn } from "../protocol/envelope";
 import { stripMp3HeadersStream } from "../protocol/mp3";
-import { SentenceSplitter } from "../protocol/sentence";
+import { SentenceSplitter, splitSentences } from "../protocol/sentence";
 import type { TlvWriter } from "../protocol/tlv";
 import { pickVoice } from "../providers/azure";
 import { ProviderError, type LlmTurn, type Providers } from "../providers/types";
@@ -134,8 +134,11 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
     return { billedSec: b, warn: lowBalanceWarn(deps.billing.initialBalanceSec, b) };
   };
 
-  const trailer = async (u: string, a: string, mode: Mode, store: boolean) => {
+  const trailer = async (rawU: string, rawA: string, mode: Mode, store: boolean) => {
     const { billedSec, warn } = finishBilling();
+    // TRAILER 上限 8,192 B：先截斷 u/a 再簽章，確保寫入的就是被簽的內容
+    const u = clampJsonBytes(rawU, TRAILER_U_MAX_BYTES);
+    const a = clampJsonBytes(rawA, TRAILER_A_MAX_BYTES);
     const sig = await signTurn(deps.turnKey, { device_id: deps.deviceId, ts, u, a, mode });
     await w.trailer({
       turn_id: turnId, u, a, mode, ts, sig, store,
@@ -178,7 +181,7 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
   const l3in = l3Check(text);
   if (l3in) {
     deps.onSafetyEvent("L3", l3in);
-    if (isBlocking(l3in)) return localReply(text, "safe_redirect", true);
+    if (isBlocking(l3in)) return localReply(text, l3in === "selfharm" ? "selfharm_support" : "safe_redirect", true);
   }
 
   // ---------- 3. L2 ∥ LLM ----------
@@ -238,7 +241,7 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
     await producer;
     if (l2.verdict === "flagged") {
       deps.onSafetyEvent("L2", l2.category);
-      return localReply(text, "safe_redirect", true);
+      return localReply(text, l2.category === "selfharm" ? "selfharm_support" : "safe_redirect", true);
     }
     deps.onSafetyEvent("L2", "l2_unavailable");
     return localReply(text, "l2_unavailable", true);
@@ -253,8 +256,8 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
   if (!meta) {
     // 第 1 行不是 JSON：以預設 Metadata 繼續，該行當作要唸的文字
     meta = { emotion: "idle", mode: deps.mode, keep_listening: false, flashcard: null, story_state: null };
-    const pre = (firstLine ?? "").trim();
-    if (pre) pending = [...(pre ? [pre] : [])];
+    // 須斷句：否則多句併成一次 TTS，英文模式也無法逐句切換聲音
+    pending = splitSentences(firstLine ?? "");
   }
   if (!first.done) pending.push(first.value);
 
@@ -273,6 +276,7 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
   let store = true;
   let idx = 0;
   const ttsJobs = new AsyncQueue<Promise<ReadableStream<Uint8Array>>>();
+  let cancelled = false; // 消費端失敗後設為 true，feeder 不再送出新的 TTS 請求
 
   const submit = (s: string): boolean => {
     let say = s;
@@ -290,18 +294,40 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
     return say === s;
   };
 
-  const feeder = (async () => {
-    let ok = true;
-    for (const s of pending) if (ok) ok = submit(s);
-    while (ok) {
-      const r = await sentences.next();
-      if (r.done) break;
-      ok = submit(r.value);
+  // 短句合併：Azure 會把很短的片段（如「哈囉！」）補到約 2 秒，串接後句間空白過長；
+  // 累積到 MIN_TTS_CHARS 個字母/數字才送 TTS（最後一段不論長短都送）。
+  let buf = "";
+  const push = (s: string): boolean => {
+    // L3 逐句檢查：命中時先把之前累積的正常句送出，再由 submit 換成安全語句並中止
+    const c = l3Check(s);
+    if (c && isBlocking(c)) {
+      if (buf) submit(buf);
+      buf = "";
+      return submit(s);
     }
-    if (!ok) abort.abort();
-    ttsJobs.close();
+    buf = buf ? buf + s : s;
+    if (countSpoken(buf) < MIN_TTS_CHARS) return true;
+    const out = buf;
+    buf = "";
+    return submit(out);
+  };
+  const feeder = (async () => {
+    try {
+      let ok = true;
+      for (const s of pending) if (ok && !cancelled) ok = push(s);
+      while (ok && !cancelled) {
+        const r = await sentences.next();
+        if (r.done || cancelled) break;
+        ok = push(r.value);
+      }
+      if (ok && !cancelled && buf) submit(buf);
+      if (!ok) abort.abort();
+    } finally {
+      ttsJobs.close();
+    }
   })();
 
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   try {
     while (true) {
       const j = await ttsJobs.next();
@@ -309,7 +335,7 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
       let body = await j.value;
       if (idx > 0) body = body.pipeThrough(stripMp3HeadersStream());
       idx++;
-      const reader = body.getReader();
+      reader = body.getReader();
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -323,7 +349,12 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
     await producer;
     if (producerError) throw producerError;
   } catch (e) {
+    cancelled = true;
     abort.abort();
+    reader?.cancel().catch(() => {});
+    await Promise.allSettled([feeder, producer]);
+    // 已預取但未播放的 TTS 串流：取消以釋放連線
+    for (let j = await ttsJobs.next(); !j.done; j = await ttsJobs.next()) j.value.then((b) => b.cancel()).catch(() => {});
     return providerFail(e);
   }
 
@@ -333,4 +364,29 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
   }
   const billedSec = await trailer(text, joinSentences(spoken), mode, store);
   return { billedSec, sttSec, mp3Bytes: w.audioBytes, ttfaMs, status: store ? "ok" : "safety" };
+}
+
+/** 送 TTS 前每段至少要有的字母/數字數（中文一字算一個）。 */
+export const MIN_TTS_CHARS = 10;
+export function countSpoken(s: string): number {
+  return (s.match(/[\p{L}\p{N}]/gu) ?? []).length;
+}
+
+/** TRAILER 中 u／a 的 JSON 編碼位元組上限（合計 7,168 B，其餘欄位約 300 B，低於 T_TRAILER 8,192 B）。 */
+export const TRAILER_U_MAX_BYTES = 2048;
+export const TRAILER_A_MAX_BYTES = 5120;
+
+/** 依「JSON 字串跳脫後的 UTF-8 位元組數」截斷，不切斷 code point。 */
+export function clampJsonBytes(s: string, maxBytes: number): string {
+  const enc = new TextEncoder();
+  if (enc.encode(JSON.stringify(s)).length - 2 <= maxBytes) return s;
+  let n = 0;
+  let out = "";
+  for (const ch of s) {
+    const b = enc.encode(JSON.stringify(ch)).length - 2;
+    if (n + b > maxBytes) break;
+    n += b;
+    out += ch;
+  }
+  return out;
 }

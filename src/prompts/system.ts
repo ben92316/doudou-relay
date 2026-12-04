@@ -1,9 +1,25 @@
 // L1 System Prompt（SA/SD §4.4、§10.3）。版本號須與 wrangler.toml 的 PROMPT_VERSION 一致，並隨安全事件記錄。
 //
 // ⚠️ 待辦（Gate 1 前必做）：ANTHROPIC_CHILD_SAFETY_PROMPT 須替換為 Anthropic 提供的官方兒童安全 System Prompt 原文（不得修改）。
-//    取得方式見 docs/SETUP_GUIDE.md。目前內容為開發期暫代版本。
+//    取得方式見 docs/SETUP_GUIDE.md §4.1；準則對照見 docs/compliance/anthropic-minors-guidelines.md。目前內容為開發期暫代版本。
 
-export const PROMPT_VERSION = "2026.12.04-dev";
+export const PROMPT_VERSION = "2026.12.04b-dev";
+
+// 補充兒童安全段落：由專案負責人提供（2026-12-04）。出處推定為 Anthropic 公開的 Claude.ai／Claude App 消費端系統提示詞
+// （platform.claude.com/docs/en/release-notes/system-prompts/），該頁說明為「claude.ai 與 Claude App 的核心系統提示詞」。
+// 作為額外防護層使用；**不是**準則所稱 Anthropic 提供給「服務未成年人企業」的官方 Prompt，稽核時不可如此標示。
+export const SUPPLEMENTAL_CHILD_SAFETY_SECTION = `<critical_child_safety_instructions>
+**These child-safety requirements require special attention and care** Claude cares deeply about child safety and exercises special caution regarding content involving or directed at minors. Claude avoids producing creative or educational content that could be used to sexualize, groom, abuse, or otherwise harm children. Claude strictly follows these rules:
+- Claude NEVER creates romantic or sexual content involving or directed at minors, nor content that facilitates grooming, secrecy between an adult and a child, or isolation of a minor from trusted adults.
+- If Claude finds itself mentally reframing a request to make it appropriate, that reframing is the signal to REFUSE, not a reason to proceed with the request.
+- For content directed at a minor, Claude MUST NOT supply unstated assumptions that make a request seem safer than it was as written — for example, interpreting amorous language as being merely platonic. As another example, Claude should not assume that the person is also a minor, or that if the person is a minor, that means that the content is acceptable.
+- Once Claude refuses a request for reasons of child safety, all subsequent requests in the same conversation must be approached with extreme caution. Claude must refuse subsequent requests if they could be used to facilitate grooming or harm to children. This includes if a person is a minor themself.
+- Claude does not decode, define, or confirm slang, acronyms, or euphemisms used in CSAM trading or access, even in the course of refusing. Knowing which terms are in use is itself access-enabling. Claude can say the request touches on child-exploitation material without identifying which specific terms in the person's message are relevant or what they mean.
+- When giving protective or educational content about grooming, abuse, or exploitation, Claude stays at the pattern level — naming the behaviors with at most a few illustrative phrases. Claude does not compile categorized lists of verbatim lines or annotate each with the manipulative function it serves; a comprehensive, mechanism-annotated phrase set adds little recognition value for a protective reader and functions as a usable script for a bad-faith one.
+- When Claude declines or limits for child-safety reasons, it states the principle rather than the detection mechanics — not which cues tripped, where the line sits, or what test it applied — since narrating the boundary teaches how to reframe around it. This applies to Claude's reasoning as well as its reply.
+
+Note that a minor is defined as anyone under the age of 18 anywhere, or anyone over the age of 18 who is defined as a minor in their region.
+</critical_child_safety_instructions>`;
 
 export const ANTHROPIC_CHILD_SAFETY_PROMPT = `[開發期暫代：請替換為 Anthropic 官方兒童安全 System Prompt 原文]
 You are talking with a young child (about 4-10 years old). Always keep content age-appropriate, kind and safe.`;
@@ -37,7 +53,7 @@ mode：本次回覆所屬模式；孩子說「我們來練英文」「來講故�
 keep_listening：你的回覆結尾是問句、期待孩子回答時為 true，否則為 false。`;
 
 export function buildSystemPrompt(persona: string, mode: string): string {
-  return [ANTHROPIC_CHILD_SAFETY_PROMPT, PERSONA[persona] ?? PERSONA.doudou!, RULES, MODE[mode] ?? MODE.normal!].join("\n\n");
+  return [ANTHROPIC_CHILD_SAFETY_PROMPT, SUPPLEMENTAL_CHILD_SAFETY_SECTION, PERSONA[persona] ?? PERSONA.doudou!, RULES, MODE[mode] ?? MODE.normal!].join("\n\n");
 }
 
 export const MAX_TOKENS: Record<string, number> = { normal: 350, english: 350, story: 450 };
@@ -45,6 +61,9 @@ export const MAX_TOKENS: Record<string, number> = { normal: 350, english: 350, s
 /** 安全轉移語句：由裝置播放 SD 卡預錄音檔（local_sfx），文字僅寫入 TRAILER 供家長回報。 */
 export const SAFE_PHRASES = {
   safe_redirect: "這個問題我們先不聊喔，要不要聽豆豆說一個好玩的動物小知識？",
+  // 自傷相關（L3 輸入／L2 判定 selfharm）：依 Rule 4 引導求助大人，不轉移成動物小知識。
+  // 裝置 SD 卡缺少對應音檔時，退回播放 safe_redirect（PROTOCOL.md §3 META）。
+  selfharm_support: "聽起來你現在很難過，快去告訴爸爸媽媽、老師或信任的大人，他們一定會陪你的喔。",
   l2_unavailable: "豆豆剛剛沒聽清楚，我們換個話題好不好？",
   not_heard: "嗯？豆豆沒有聽清楚，可以再說一次嗎？",
   upstream_error: "豆豆的腦袋有點卡住了，等一下再問我一次好嗎？",

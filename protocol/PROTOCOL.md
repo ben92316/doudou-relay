@@ -35,7 +35,7 @@ signature = hex( HMAC-SHA256( key = device_secret(32 bytes raw), msg = UTF-8(can
 > **v1.5 文件澄清**：SA/SD 寫作 `method + path + timestamp + nonce + sha256_body` 直接相接；
 > 本合約以 `\n` 分隔各欄位，消除任何拼接歧義。
 
-伺服器端另以 Cache/Rate-limit 拒絕 60 秒內重複的 `(device_id, nonce)`。
+伺服器端另以 Cache/Rate-limit 拒絕 600 秒內重複的 `(device_id, nonce)`（Cache API 為 per-colo，屬盡力而為）。
 
 ---
 
@@ -60,7 +60,7 @@ offset size  欄位
 | :--- | :--- | :--- |
 | `X-Session-Mode` | `normal` / `english` / `story` | 本輪模式，裝置取自上一輪 META 的 `mode`（首輪或逾時後送 `normal`）。缺少或非法值 → 伺服器視為 `normal`（不回 400）。 |
 | `X-Fw-Version` | `X.Y.Z` | 韌體版本；`/v1/device/status` 據此更新裝置紀錄，其他端點忽略。 |
-| `X-BYOK-Groq-Key`、`X-BYOK-Anthropic-Key`、`X-BYOK-Azure-Key`、`X-BYOK-Azure-Region` | 字串 | 完全 BYOK（SA/SD §5.3）：四者全有才啟用；只有部分或區域格式不符 `^[a-z0-9]{3,32}$` → `400 BYOK_INCOMPLETE`，絕不以營運方金鑰補位。 |
+| `X-BYOK-Groq-Key`、`X-BYOK-Anthropic-Key`、`X-BYOK-Azure-Key`、`X-BYOK-Azure-Region` | 字串 | 完全 BYOK（SA/SD §5.3）：四者全有才啟用；只有部分或區域格式不符 `^[a-z0-9]{3,32}$` → `400 BYOK_INCOMPLETE`，絕不以營運方金鑰補位。doudou-relay 只支援完全 BYOK：四者全缺同樣回 `400 BYOK_INCOMPLETE`（`/v1/chat/turn` 與 `/v1/byok/verify` 一致）。 |
 
 以上標頭**不列入**簽章 canonical（§1），由 TLS 保護。
 
@@ -115,6 +115,18 @@ offset size  欄位
 ```
 
 `emotion ∈ {idle, listening, thinking, happy, sad, surprised, dizzy, sleeping}`，未知值裝置以 `idle` 顯示。
+
+安全／錯誤短路時 META 另帶 `local_sfx`（此時不送 AUDIO），裝置播放 SD 卡預錄音檔 `sfx/<local_sfx>_NN.mp3`：
+
+| `local_sfx` | 時機 | `safety_triggered` |
+|---|---|---|
+| `safe_redirect` | L1 拒答／空回覆、L2 或 L3 命中（自傷以外） | `true` |
+| `selfharm_support` | L3 輸入或 L2 判定自傷：引導孩子告訴爸爸媽媽、老師或信任的大人 | `true` |
+| `l2_unavailable` | L2 審查皆不可用（fail-closed） | `true` |
+| `not_heard` | STT 無內容（同時 `keep_listening=true`） | `false` |
+| `upstream_error` | 保留 | `false` |
+
+- 降級：找不到對應音檔（含舊版 SD 卡沒有 `selfharm_support`）或遇到未知值時，裝置改播 `safe_redirect`。
 
 ### TRAILER JSON
 

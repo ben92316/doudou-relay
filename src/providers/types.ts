@@ -2,7 +2,7 @@
 
 export class ProviderError extends Error {
   constructor(
-    readonly provider: "groq" | "anthropic" | "azure",
+    readonly provider: "groq" | "anthropic" | "azure" | "google",
     readonly kind: "auth" | "quota" | "unavailable",
     message: string,
   ) {

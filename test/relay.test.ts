@@ -1,6 +1,6 @@
 // relay 專屬：Device HMAC（DEVICES secret）、完全 BYOK 強制、設定檢查。
 import { describe, expect, it } from "vitest";
-import worker, { configProblems, readByok } from "../src/index";
+import worker, { configProblems, readBody, readByok } from "../src/index";
 import type { Env } from "../src/env";
 import { hexToBytes } from "../src/protocol/bytes";
 import { importHmacKey, signRequest } from "../src/protocol/crypto";
@@ -84,6 +84,52 @@ describe("relay", () => {
     body.set(wav, 8 + ctxJson.length);
     const r = await worker.fetch(await signed("POST", "/v1/chat/turn", body), env(), ctx);
     expect(r.status).toBe(400);
-    expect(((await r.json()) as { error: string }).error).toBe("BYOK_REQUIRED");
+    expect(((await r.json()) as { error: string }).error).toBe("BYOK_INCOMPLETE");
+  });
+
+  it("configProblems 與 l2Check 的 OpenAI ZDR 判斷一致", async () => {
+    const openaiOnly = { AI: undefined as unknown as Ai, L2_PRIMARY: "openai" as const, OPENAI_API_KEY: "k" };
+    expect(configProblems(env({ ...openaiOnly, API_TIER: "dev" }))).toEqual([]);
+    // prod 未核准 ZDR：l2Check 不會呼叫 OpenAI → 沒有可用 L2，healthz 必須回 503
+    expect(configProblems(env({ ...openaiOnly, API_TIER: "prod" }))).toHaveLength(1);
+    const h = await worker.fetch(new Request("https://r/healthz"), env({ ...openaiOnly, API_TIER: "prod" }), ctx);
+    expect(h.status).toBe(503);
+    expect(configProblems(env({ ...openaiOnly, API_TIER: "prod", OPENAI_ZDR_APPROVED: "true" }))).toEqual([]);
+    // 有 Workers AI 時 prod 未核准 ZDR 仍可用（退回 Llama Guard）
+    expect(configProblems(env({ L2_PRIMARY: "openai", OPENAI_API_KEY: "k", API_TIER: "prod" }))).toEqual([]);
+  });
+
+  it("readBody 無 Content-Length 時串流計數，超過上限即中止並回 null", async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const big = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulled++;
+        if (pulled > 1000) return c.close(); // 若未中止會讀到 4 MB
+        c.enqueue(new Uint8Array(4096));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const req = new Request("https://r/x", { method: "POST", body: big, duplex: "half" } as RequestInit);
+    expect(req.headers.get("content-length")).toBeNull();
+    expect(await readBody(req, 10_000)).toBeNull();
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+
+    const ok = await readBody(new Request("https://r/x", { method: "POST", body: new Uint8Array([1, 2, 3]) }), 10);
+    expect(ok && [...ok]).toEqual([1, 2, 3]);
+    expect(await readBody(new Request("https://r/x", { method: "POST", body: new Uint8Array(11) }), 10)).toBeNull();
+  });
+
+  it("超大且無 Content-Length 的請求 → 413", async () => {
+    const big = new ReadableStream<Uint8Array>({
+      pull(c) {
+        c.enqueue(new Uint8Array(64 * 1024));
+      },
+    });
+    const req = new Request("https://r/v1/byok/verify", { method: "POST", body: big, duplex: "half" } as RequestInit);
+    expect((await worker.fetch(req, env(), ctx)).status).toBe(413);
   });
 });

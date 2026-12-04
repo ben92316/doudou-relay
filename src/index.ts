@@ -11,7 +11,7 @@ import { claudeLlm, verifyAnthropicKey } from "./providers/anthropic";
 import { AZURE_REGION_RE, azureTts, verifyAzureKey } from "./providers/azure";
 import { groqStt, verifyGroqKey } from "./providers/groq";
 import { isBlocking, l3Check } from "./safety/blacklist";
-import { l2Check } from "./safety/l2";
+import { canUseOpenAI, l2Check } from "./safety/l2";
 import { MODES, runTurn, type Mode } from "./turn/pipeline";
 
 const JSON_MAX = 16 * 1024;
@@ -27,7 +27,9 @@ export function configProblems(env: Env): string[] {
   const p: string[] = [];
   if (!/^[0-9a-fA-F]{64}$/.test(env.TURN_SIG_KEY ?? "")) p.push("TURN_SIG_KEY must be 64 hex");
   if (!env.DEVICES) p.push("DEVICES secret missing");
-  if (!env.AI && !(env.L2_PRIMARY === "openai" && env.OPENAI_API_KEY)) p.push("no L2 moderation provider (bind Workers AI or set OPENAI_API_KEY)");
+  // 與 l2Check 共用 canUseOpenAI：prod 未核准 ZDR 時 OpenAI 不會被呼叫，不可算作可用的 L2
+  if (!env.AI && !canUseOpenAI(env))
+    p.push("no L2 moderation provider (bind Workers AI, or set OPENAI_API_KEY with L2_PRIMARY=openai; prod also requires OPENAI_ZDR_APPROVED=true)");
   return p;
 }
 
@@ -60,7 +62,7 @@ async function handleTurn(req: Request, env: Env, ctx: ExecutionContext, deviceI
   const context = parseContext(e.value.context);
   if (!context) return httpError(400, "BAD_CONTEXT");
   const byok = readByok(req.headers);
-  if (!byok) return httpError(400, "BYOK_REQUIRED");
+  if (!byok) return httpError(400, "BYOK_INCOMPLETE");
   const hdrMode = req.headers.get("x-session-mode") as Mode | null;
   const mode: Mode = hdrMode && MODES.includes(hdrMode) ? hdrMode : "normal";
   const history = await verifiedHistory(env, deviceId, context.history);
@@ -107,10 +109,30 @@ async function handleByokVerify(req: Request) {
   return json({ groq, anthropic, azure });
 }
 
-async function readBody(req: Request, max: number): Promise<Uint8Array | null> {
+/** 串流讀取 body 並逐塊計數；超過 max 立即 cancel 並回 null（413）。不依賴 Content-Length。 */
+export async function readBody(req: Request, max: number): Promise<Uint8Array | null> {
   if (Number(req.headers.get("content-length") ?? "0") > max) return null;
-  const b = new Uint8Array(await req.arrayBuffer());
-  return b.length > max ? null : b;
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
 }
 
 export default {

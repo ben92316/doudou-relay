@@ -14,7 +14,7 @@ export interface Env {
   // ---- secrets（wrangler secret put）----
   /** JSON：{"<device_id>": "<device_secret 64 hex>"}，可列多台。 */
   DEVICES: string;
-  /** 64 hex：記憶簽章金鑰（scripts/gen-secrets.mjs 產生）。 */
+  /** 64 hex：記憶簽章金鑰（`npm run gen-secret` 產生）。 */
   TURN_SIG_KEY: string;
   /** 選用：OpenAI Moderation（L2_PRIMARY=openai 時使用；沒有就只用 Workers AI）。 */
   OPENAI_API_KEY?: string;

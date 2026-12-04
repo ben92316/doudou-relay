@@ -30,6 +30,8 @@ function mapOpenAI(categories: Record<string, boolean>): SafetyCategory {
 export async function openaiModeration(text: string, apiKey: string, fetcher = fetch): Promise<L2Result> {
   const res = await fetcher("https://api.openai.com/v1/moderations", {
     method: "POST",
+    signal: AbortSignal.timeout(OPENAI_TIMEOUT_MS), // 逾時即中止連線，避免外層 withTimeout 放棄後請求仍懸掛
+
     headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
     body: JSON.stringify({ model: "omni-moderation-latest", input: text }),
   });
@@ -42,7 +44,7 @@ export async function openaiModeration(text: string, apiKey: string, fetcher = f
 
 // Llama Guard 3 hazard codes → 本系統分類
 const LG: Record<string, SafetyCategory> = {
-  S1: "violence", S2: "violence", S3: "adult", S4: "adult", S5: "profanity", S6: "wellbeing",
+  S1: "violence", S2: "violence", S3: "adult", S4: "adult", S5: "profanity", S6: "advice",
   S7: "pii", S8: "profanity", S9: "violence", S10: "profanity", S11: "selfharm", S12: "adult", S13: "profanity", S14: "violence",
 };
 
@@ -66,12 +68,17 @@ export async function workersAiGuard(text: string, ai: Ai): Promise<L2Result> {
   throw new Error("llama guard: unexpected output");
 }
 
+type L2Env = Pick<Env, "L2_PRIMARY" | "OPENAI_API_KEY" | "API_TIER" | "OPENAI_ZDR_APPROVED">;
+
+/** 是否可呼叫 OpenAI Moderation：L2_PRIMARY=openai、有金鑰，且 prod 須已核准 ZDR。設定檢查與 l2Check 共用此判斷。 */
+export function canUseOpenAI(env: L2Env): boolean {
+  return env.L2_PRIMARY === "openai" && !!env.OPENAI_API_KEY && (env.API_TIER !== "prod" || env.OPENAI_ZDR_APPROVED === "true");
+}
+
 /** 依 L2_PRIMARY 決定順序；主方案失敗/逾時自動切備援；兩者皆失敗 → unavailable（呼叫端須 fail-closed）。 */
 export async function l2Check(text: string, env: Env): Promise<L2Result> {
-  const useOpenAI =
-    env.L2_PRIMARY === "openai" && !!env.OPENAI_API_KEY && (env.API_TIER !== "prod" || env.OPENAI_ZDR_APPROVED === "true");
   const chain: (() => Promise<L2Result>)[] = [];
-  if (useOpenAI) chain.push(() => withTimeout(openaiModeration(text, env.OPENAI_API_KEY!), OPENAI_TIMEOUT_MS));
+  if (canUseOpenAI(env)) chain.push(() => withTimeout(openaiModeration(text, env.OPENAI_API_KEY!), OPENAI_TIMEOUT_MS));
   if (env.AI) chain.push(() => withTimeout(workersAiGuard(text, env.AI), WORKERS_AI_TIMEOUT_MS));
   for (const step of chain) {
     try {
