@@ -23,6 +23,11 @@ export function claudeLlm(apiKey: string, model: string): Llm {
         if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") yield ev.delta.text;
       }
       const final = await stream.finalMessage();
+      if (req.usage) {
+        const u = final.usage;
+        req.usage.inputTokens = u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+        req.usage.outputTokens = u.output_tokens;
+      }
       return final.stop_reason;
     } catch (e) {
       if (req.signal.aborted) return null;

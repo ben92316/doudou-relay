@@ -8,6 +8,9 @@ import type { HistoryTurn } from "../protocol/envelope";
 import { stripMp3HeadersStream } from "../protocol/mp3";
 import { SentenceSplitter, splitSentences } from "../protocol/sentence";
 import type { TlvWriter } from "../protocol/tlv";
+
+/** 管線輸出端：HTTP 的 TlvWriter 或 WebSocket 的 WsWriter。 */
+export type TurnWriter = Pick<TlvWriter, "meta" | "audio" | "trailer" | "error" | "audioBytes" | "streamFailed">;
 import { pickVoice } from "../providers/azure";
 import { ProviderError, type LlmTurn, type Providers } from "../providers/types";
 import { buildSystemPrompt, MAX_TOKENS, SAFE_PHRASES, type LocalSfx } from "../prompts/system";
@@ -35,6 +38,12 @@ export interface TurnDeps {
   startMs: number;
   /** 選用：即時用量（STT 秒數），供呼叫端在本函式拋例外（如客戶端斷線）時仍能依實際耗用計費。 */
   meter?: { sttSec: number };
+  /** 下行音訊格式；pcm_16k 不剝除 MP3 檔頭（多方案規格 Profile B/C/D）。預設 mp3_32k。 */
+  audioFormat?: "mp3_32k" | "pcm_16k";
+  /** 外部中止（Barge-in）：立即中止 LLM 與後續 TTS。 */
+  signal?: AbortSignal;
+  /** 精簡模式：每次回覆 ≤ 2 句。 */
+  concise?: boolean;
 }
 
 /** 寫入客戶端串流失敗（多為斷線）：不是供應商錯誤，必須往外拋，讓呼叫端依實際耗用計費。 */
@@ -130,7 +139,7 @@ class AsyncQueue<T> {
   }
 }
 
-export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Promise<TurnOutcome> {
+export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TurnWriter): Promise<TurnOutcome> {
   const turnId = `trn_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
   const ts = deps.now();
   let sttSec = 0;
@@ -207,9 +216,10 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
 
   // ---------- 3. L2 ∥ LLM ----------
   const abort = new AbortController();
+  deps.signal?.addEventListener("abort", () => abort.abort(), { once: true });
   const l2Promise = deps.l2(text);
   const llm = deps.providers.llm({
-    system: buildSystemPrompt(deps.persona, deps.mode),
+    system: buildSystemPrompt(deps.persona, deps.mode, deps.concise),
     messages: [...historyMessages(deps.history), { role: "user", content: text }],
     maxTokens: MAX_TOKENS[deps.mode] ?? 350,
     signal: abort.signal,
@@ -361,7 +371,7 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TlvWriter): Pr
       const j = await ttsJobs.next();
       if (j.done) break;
       let body = await j.value;
-      if (idx > 0) body = body.pipeThrough(stripMp3HeadersStream());
+      if (idx > 0 && deps.audioFormat !== "pcm_16k") body = body.pipeThrough(stripMp3HeadersStream());
       idx++;
       reader = body.getReader();
       while (true) {

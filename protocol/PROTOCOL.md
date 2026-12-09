@@ -224,3 +224,25 @@ Layer III frame 長度：MPEG-1 `144 × bitrate / samplerate + padding`；MPEG-2
 - 每句前後 trim；不含任何字母或數字（Unicode `\p{L}` / `\p{N}`）的片段捨棄。
 
 測試向量見 `vectors/sentence_split.json`。
+
+## 8. `/v2/chat/ws` 全雙工 WebSocket（Profile B / C / D）
+
+多方案語音管線規格 §4。Profile A 仍走 §2–§3；B/C/D 只差在雲端供應商（B：Soniox + Claude + Azure；C：Soniox + Claude + Fish；D：Soniox + Gemini + Fish）。
+
+- **握手**：`GET /v2/chat/ws?profile=profile_b|profile_c|profile_d[&concise=1]`，標頭與 §1 相同；簽章 `path` **含查詢字串**、body 為空（`sha256("")`）。失敗以 HTTP 狀態回應（401 簽章、400 `BAD_PROFILE`、403 `CONSENT_REQUIRED`、426 非 WebSocket）。
+- 連線可跨多輪保持；同一裝置的新連線會以 close code `4000` 取代舊連線。只支援點數模式（BYOK 標頭不使用）。
+- **上行**
+  - Text `{"type":"turn.start","mode":"normal|english|story","pet_persona":…,"history":[…]}`：`pet_persona`／`history` 規則同 §2 Context JSON（整個訊框 ≤ 4,608 字元）。開新一輪會中止進行中的一輪。
+  - Binary：raw PCM 16kHz / 16-bit LE / mono（建議每包 20–40 ms）；每輪上限 30 秒，超過忽略。
+  - Text `{"type":"audio.end"}`：說完了，伺服器結算辨識並開始回覆。TTFA 自此起算。
+  - Text `{"type":"barge_in"}`：立即中止本輪 LLM／TTS；不再回送本輪任何訊息。已辨識秒數與已送出語音照實計費。
+  - Text `{"type":"ping"}` → `{"type":"pong"}`。
+- **下行**（Text 一律以 `{"type":"…"` 開頭，`type` 為第一個成員）
+  - `stt.partial` `{"text"}`：即時字幕（選用）。
+  - `meta`：同 §3 META 欄位 + `type`。
+  - `tts.start` `{"format":"pcm_16k","sample_rate":16000}`：第一段語音前一次。
+  - Binary：raw PCM 16kHz / 16-bit LE / mono，每訊框 4,096 B（最後一塊可較短，長度必為偶數）。
+  - `trailer`：同 §3 TRAILER 欄位 + `type` + `metrics`（`profile`、`ttfa_ms`、`stt_ms`、`llm_ttft_ms`、`tts_ttfb_ms`、`est_cost_usd`）。
+  - `error` `{"code", "provider"?}`：同 §3 ERROR 代碼。
+  - 每輪（未被 barge_in）必以 `trailer` 或 `error` 其中之一收尾。
+- **計費**：同 §5，音訊以「PCM 位元組 ÷ 8」換算成 MP3 32kbps 等效位元組。
