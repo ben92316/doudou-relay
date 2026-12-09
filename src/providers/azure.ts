@@ -50,6 +50,7 @@ export function azureTts(apiKey: string, region: string, fetcher: typeof fetch =
           "user-agent": "doudou-gateway",
         },
         body: ssml(text, voice, rate, speakLang, ov.gapMs),
+        signal: req.signal,
       }, TIMEOUTS.ttsHeaders);
     } catch (e) {
       throw new ProviderError("azure", "unavailable", String(e));

@@ -215,6 +215,7 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TurnWriter): P
   }
 
   // ---------- 3. L2 ∥ LLM ----------
+  if (deps.signal?.aborted) throw new ClientStreamError(new Error("aborted"));
   const abort = new AbortController();
   deps.signal?.addEventListener("abort", () => abort.abort(), { once: true });
   const l2Promise = deps.l2(text);
@@ -280,6 +281,11 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TurnWriter): P
 
   // 取第一句（或結束）
   const first = await sentences.next();
+  if (deps.signal?.aborted) {
+    abort.abort();
+    await producer;
+    throw new ClientStreamError(new Error("aborted"));
+  }
   if (producerError) return providerFail(producerError);
 
   let meta = parseMetaLine(firstLine ?? "", deps.mode);
@@ -298,7 +304,13 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TurnWriter): P
     return localReply(text, "safe_redirect", true);
   }
 
-  await w.meta({ turn_id: turnId, ...meta, safety_triggered: false });
+  try {
+    await w.meta({ turn_id: turnId, ...meta, safety_triggered: false });
+  } catch (e) {
+    abort.abort();
+    await producer;
+    throw new ClientStreamError(e);
+  }
   const mode = meta.mode;
 
   // ---------- 4. 逐句 L3 輸出 + TTS 預取 ----------
@@ -318,7 +330,7 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TurnWriter): P
     }
     spoken.push(say);
     const { voice, rate } = pickVoice(say, mode, deps.persona);
-    const p = deps.providers.tts({ text: say, voice, rate });
+    const p = deps.providers.tts({ text: say, voice, rate, signal: abort.signal });
     p.catch(() => {}); // 由消費端處理
     ttsJobs.push(p);
     return say === s;
@@ -397,7 +409,8 @@ export async function runTurn(deps: TurnDeps, wav: Uint8Array, w: TurnWriter): P
     await Promise.allSettled([feeder, producer]);
     // 已預取但未播放的 TTS 串流：取消以釋放連線
     for (let j = await ttsJobs.next(); !j.done; j = await ttsJobs.next()) j.value.then((b) => b.cancel()).catch(() => {});
-    if (e instanceof ClientStreamError) throw e; // 斷線：不送 ERROR、不歸零計費，交由呼叫端結算
+    if (e instanceof ClientStreamError || deps.signal?.aborted)
+      throw e instanceof ClientStreamError ? e : new ClientStreamError(e); // 斷線或 barge_in：不送 ERROR、不歸零計費，交由呼叫端結算
     return providerFail(e);
   }
 

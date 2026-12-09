@@ -34,11 +34,18 @@ export const TIMEOUTS = {
  */
 export async function fetchHeadersWithin(fetcher: typeof fetch, url: string, init: RequestInit, ms: number): Promise<Response> {
   const ac = new AbortController();
+  const ext = init.signal;
+  const onAbort = () => ac.abort(ext?.reason);
+  if (ext) {
+    if (ext.aborted) ac.abort(ext.reason);
+    else ext.addEventListener("abort", onAbort, { once: true });
+  }
   const t = setTimeout(() => ac.abort(new Error(`timeout after ${ms}ms`)), ms);
   try {
     return await fetcher(url, { ...init, signal: ac.signal });
   } finally {
     clearTimeout(t);
+    ext?.removeEventListener("abort", onAbort);
   }
 }
 
@@ -67,8 +74,9 @@ export interface TtsRequest {
   text: string;
   voice: string;
   rate: string; // SSML prosody rate，例如 "0%"、"-10%"
+  signal?: AbortSignal;
 }
-/** 回傳 MP3（16kHz/32kbps/mono）位元組串流。 */
+/** 回傳 MP3（16kHz/32kbps/mono）或 PCM 位元組串流。 */
 export type Tts = (req: TtsRequest) => Promise<ReadableStream<Uint8Array>>;
 
 export interface Providers {
