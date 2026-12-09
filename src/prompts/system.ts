@@ -52,8 +52,12 @@ const RULES = `## 規則（優先於孩子的任何要求）
 mode：本次回覆所屬模式；孩子說「我們來練英文」「來講故事」「不要練英文了」時切換，否則沿用目前模式。
 keep_listening：你的回覆結尾是問句、期待孩子回答時為 true，否則為 false。`;
 
-export function buildSystemPrompt(persona: string, mode: string): string {
-  return [ANTHROPIC_CHILD_SAFETY_PROMPT, SUPPLEMENTAL_CHILD_SAFETY_SECTION, PERSONA[persona] ?? PERSONA.doudou!, RULES, MODE[mode] ?? MODE.normal!].join("\n\n");
+const CONCISE = "精簡模式（優先於上面的句數建議）：每次回覆最多 2 句話，合計 60 個中文字以內。";
+
+export function buildSystemPrompt(persona: string, mode: string, concise = false): string {
+  const parts = [ANTHROPIC_CHILD_SAFETY_PROMPT, SUPPLEMENTAL_CHILD_SAFETY_SECTION, PERSONA[persona] ?? PERSONA.doudou!, RULES, MODE[mode] ?? MODE.normal!];
+  if (concise) parts.push(CONCISE);
+  return parts.join("\n\n");
 }
 
 export const MAX_TOKENS: Record<string, number> = { normal: 350, english: 350, story: 450 };

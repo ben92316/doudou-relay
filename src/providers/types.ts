@@ -2,7 +2,7 @@
 
 export class ProviderError extends Error {
   constructor(
-    readonly provider: "groq" | "anthropic" | "azure" | "google",
+    readonly provider: "groq" | "anthropic" | "azure" | "google" | "gemini" | "fish" | "soniox",
     readonly kind: "auth" | "quota" | "unavailable",
     message: string,
   ) {
@@ -20,6 +20,7 @@ export function classifyStatus(provider: ProviderError["provider"], status: numb
 /** 外部呼叫逾時（毫秒）。 */
 export const TIMEOUTS = {
   stt: 15_000,
+  llmHeaders: 10_000,
   ttsHeaders: 8_000, // TTS 串流：只限制到回應標頭抵達，之後讓音訊照常串流
   googleTts: 6_000, // 較短：逾時即逐句退回 Azure
   googleToken: 5_000,
@@ -56,6 +57,8 @@ export interface LlmRequest {
   messages: LlmTurn[];
   maxTokens: number;
   signal: AbortSignal;
+  /** 選用：供應商於串流結束時填入 token 用量（遙測估算成本用）。 */
+  usage?: { inputTokens: number; outputTokens: number };
 }
 /** 串流 LLM：逐段 yield 文字；結束時 return stop_reason。 */
 export type Llm = (req: LlmRequest) => AsyncGenerator<string, string | null, void>;

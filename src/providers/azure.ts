@@ -25,6 +25,7 @@ export interface AzureVoiceOverride {
   zhLang?: string; // 搭配多語聲音指定口音，例：zh-TW
   zhRate?: string; // 例："+10%"
   gapMs?: number; // 句間停頓（毫秒）
+  pcm?: boolean; // true：輸出 raw 16kHz/16-bit/mono PCM（WebSocket Profile B）；預設 MP3 32kbps
 }
 
 export function azureTts(apiKey: string, region: string, fetcher: typeof fetch = fetch, ov: AzureVoiceOverride = {}): Tts {
@@ -45,7 +46,7 @@ export function azureTts(apiKey: string, region: string, fetcher: typeof fetch =
         headers: {
           "ocp-apim-subscription-key": apiKey,
           "content-type": "application/ssml+xml",
-          "x-microsoft-outputformat": "audio-16khz-32kbitrate-mono-mp3",
+          "x-microsoft-outputformat": ov.pcm ? "raw-16khz-16bit-mono-pcm" : "audio-16khz-32kbitrate-mono-mp3",
           "user-agent": "doudou-gateway",
         },
         body: ssml(text, voice, rate, speakLang, ov.gapMs),
